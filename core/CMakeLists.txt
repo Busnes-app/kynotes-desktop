@@ -17,7 +17,7 @@ add_custom_target(kynotes-core ALL
   BYPRODUCTS "${KYNOTES_CORE}" VERBATIM)
 install(PROGRAMS "${KYNOTES_CORE}" DESTINATION "${CMAKE_INSTALL_BINDIR}")
 if(BUILD_TESTING)
-  add_test(NAME core COMMAND "${GO_EXECUTABLE}" test ./... WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+  add_test(NAME core COMMAND "${GO_EXECUTABLE}" test -timeout 3m ./... WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
   # The engine's tests talk to a fake server on 127.0.0.1, which only this tag allows.
-  add_test(NAME core-loopback COMMAND "${GO_EXECUTABLE}" test -tags kynotes_loopback ./internal/engine ./internal/realserver WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+  add_test(NAME core-loopback COMMAND "${GO_EXECUTABLE}" test -timeout 3m -tags kynotes_loopback ./internal/engine ./internal/realserver WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 endif()

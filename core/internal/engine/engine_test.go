@@ -286,7 +286,7 @@ func TestEndedSessionKeepsEdits(t *testing.T) {
 	f, a, _, _, page := pair(t)
 	typeText(t, a, page, "still here")
 	f.mu.Lock()
-	f.set(func() { f.people = map[string]*person{} })
+	f.people = map[string]*person{}
 	f.mu.Unlock()
 	if err := a.Sync(ctx, true); !errors.Is(err, ErrSignedOut) {
 		t.Fatal(err)
