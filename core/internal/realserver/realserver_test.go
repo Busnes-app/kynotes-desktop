@@ -1,0 +1,467 @@
+//go:build kynotes_loopback
+
+// Package realserver drives the built core, over the lines the window uses, against a real
+// KyNotes server on this machine. Set KYNOTES_SERVER_BIN to a kynotes-server built from its
+// own repository; without it the test is skipped. docs/TESTING.md has the commands.
+package realserver
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/Busnes-app/ky-primitives/derive"
+	"github.com/Busnes-app/kynotes-desktop/core/internal/api"
+)
+
+const (
+	user          = "ada"
+	firstPassword = "disposable first password 1" // as an administrator sets it
+	password      = "disposable test password 1"
+	authLabel     = "kynotes/auth/v1"
+)
+
+type server struct {
+	t         *testing.T
+	bin, addr string
+	dir       string
+	cmd       *exec.Cmd
+}
+
+func (s *server) start() {
+	s.t.Helper()
+	cmd := exec.Command(s.bin)
+	cmd.Dir = s.dir
+	cmd.Env = append(cleanEnv(),
+		"KYNOTES_SERVER_BIND="+s.addr, "KYNOTES_DATA_DIR="+filepath.Join(s.dir, "data"),
+		"KYNOTES_SERVER_DEV_INSECURE_COOKIES=true", "PUSH_RELAY_URL=", "APNS_RELAY_URL=",
+		"BOOTSTRAP_ADMIN_USER=root", "BOOTSTRAP_ADMIN_PASS=disposable admin password 1",
+		"BOOTSTRAP_EVERYDAY_USER="+user, "BOOTSTRAP_EVERYDAY_PASS="+firstPassword)
+	log, err := os.OpenFile(filepath.Join(s.dir, "server.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	defer log.Close()
+	cmd.Stdout, cmd.Stderr = log, log
+	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
+	if err := cmd.Start(); err != nil {
+		s.t.Fatal(err)
+	}
+	s.cmd = cmd
+	for range 200 {
+		if r, err := http.Get("http://" + s.addr + "/healthz"); err == nil {
+			r.Body.Close()
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	text, _ := os.ReadFile(filepath.Join(s.dir, "server.log"))
+	s.t.Fatalf("the server did not start:\n%s", text)
+}
+
+func (s *server) stop() {
+	if s.cmd == nil {
+		return
+	}
+	_ = s.cmd.Process.Signal(syscall.SIGTERM)
+	_ = s.cmd.Wait()
+	s.cmd = nil
+}
+
+// cleanEnv drops this machine's KyNotes settings and its session bus: the core must not find
+// the owner's Secret Service.
+func cleanEnv() []string {
+	var out []string
+	for _, v := range os.Environ() {
+		if !strings.HasPrefix(v, "KYNOTES_") && !strings.HasPrefix(v, "BOOTSTRAP_") && !strings.HasPrefix(v, "DBUS_") && !strings.HasPrefix(v, "XDG_RUNTIME_DIR=") {
+			out = append(out, v)
+		}
+	}
+	return append(out, "DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent")
+}
+
+type failure struct {
+	Message string `json:"message"`
+	Code    string `json:"code"`
+}
+
+type reply struct {
+	Result json.RawMessage `json:"result"`
+	Error  *failure        `json:"error"`
+}
+
+// device is one running copy of the core.
+type device struct {
+	t      *testing.T
+	name   string
+	dir    string
+	in     io.WriteCloser
+	mu     sync.Mutex
+	next   int
+	wait   map[int]chan reply
+	events []map[string]string
+}
+
+func launch(t *testing.T, bin, name string) *device {
+	t.Helper()
+	d := &device{t: t, name: name, dir: t.TempDir(), wait: map[int]chan reply{}}
+	cmd := exec.Command(bin, "-data", d.dir)
+	cmd.Env, cmd.Stderr = cleanEnv(), os.Stderr
+	d.in, _ = cmd.StdinPipe()
+	out, _ := cmd.StdoutPipe()
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		r := bufio.NewReader(out)
+		for {
+			line, err := r.ReadBytes('\n')
+			if err != nil {
+				return
+			}
+			var m struct {
+				ID    int               `json:"id"`
+				Event map[string]string `json:"event"`
+				reply
+			}
+			if json.Unmarshal(line, &m) != nil {
+				continue
+			}
+			d.mu.Lock()
+			if m.Event != nil {
+				d.events = append(d.events, m.Event)
+			} else if c := d.wait[m.ID]; c != nil {
+				c <- m.reply
+				delete(d.wait, m.ID)
+			}
+			d.mu.Unlock()
+		}
+	}()
+	t.Cleanup(func() { d.in.Close(); _ = cmd.Wait() })
+	return d
+}
+
+type args map[string]any
+
+func (d *device) try(method string, params args, into any) *failure {
+	d.t.Helper()
+	c := make(chan reply, 1)
+	d.mu.Lock()
+	d.next++
+	id := d.next
+	d.wait[id] = c
+	d.mu.Unlock()
+	line, _ := json.Marshal(map[string]any{"id": id, "method": method, "params": params})
+	if _, err := d.in.Write(append(line, '\n')); err != nil {
+		d.t.Fatal(err)
+	}
+	select {
+	case r := <-c:
+		if r.Error == nil && into != nil {
+			if err := json.Unmarshal(r.Result, into); err != nil {
+				d.t.Fatalf("%s %s: %v in %s", d.name, method, err, r.Result)
+			}
+		}
+		return r.Error
+	case <-time.After(60 * time.Second):
+		d.t.Fatalf("%s: no answer to %s", d.name, method)
+		return nil
+	}
+}
+
+func (d *device) call(method string, params args, into any) {
+	d.t.Helper()
+	if f := d.try(method, params, into); f != nil {
+		d.t.Fatalf("%s: %s: %s (%s)", d.name, method, f.Message, f.Code)
+	}
+}
+
+func (d *device) until(what string, ok func() bool) {
+	d.t.Helper()
+	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		if ok() {
+			return
+		}
+	}
+	d.t.Fatalf("%s: never saw: %s", d.name, what)
+}
+
+func (d *device) unsent() int {
+	var r struct{ Count int }
+	d.call("unsent", nil, &r)
+	return r.Count
+}
+
+func (d *device) flush() {
+	d.t.Helper()
+	d.until("nothing unsent", func() bool { d.try("sync", nil, nil); return d.unsent() == 0 })
+}
+
+func (d *device) text(page string) string {
+	d.t.Helper()
+	var r struct{ Text string }
+	d.call("pageText", args{"id": page}, &r)
+	return r.Text
+}
+
+func (d *device) edit(page string, op args) {
+	d.t.Helper()
+	d.call("edit", args{"id": page, "edit": op}, nil)
+}
+
+type row struct{ ID, Title, Name string }
+
+func (d *device) list(method string, params args) (rows []row) {
+	d.t.Helper()
+	d.call(method, params, &rows)
+	return
+}
+
+func (d *device) signIn(origin string) {
+	d.t.Helper()
+	d.call("signIn", args{"origin": origin, "username": user, "password": password}, nil)
+	var s struct {
+		SignedIn, Persistent bool
+		Problem              string
+	}
+	d.call("state", nil, &s)
+	if !s.SignedIn || s.Persistent || s.Problem == "" {
+		d.t.Fatalf("%s: without a Secret Service the session is only in memory, and the app says so: %+v", d.name, s)
+	}
+}
+
+// choosePassword does what the web app does at a first sign-in.
+func choosePassword(t *testing.T, origin string) {
+	t.Helper()
+	c, err := api.New(origin, api.Session{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	params, err := c.LoginParams(t.Context(), user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := derive.AuthSecretContext(t.Context(), firstPassword, params.LoginSalt, params.Iterations, authLabel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, err := c.Login(t.Context(), user, old)
+	if err != nil || !in.PasswordChangeRequired {
+		t.Fatal("the server no longer asks for a new password", err)
+	}
+	salt := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 16))
+	secret, err := derive.AuthSecretContext(t.Context(), password, salt, params.Iterations, authLabel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(map[string]any{"currentAuthSecret": old, "newAuthSecret": secret, "newLoginSalt": salt, "iterations": params.Iterations})
+	r, _ := http.NewRequestWithContext(t.Context(), "POST", origin+"/api/v1/auth/password", bytes.NewReader(body))
+	s := c.Session()
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("X-CSRF-Token", s.CSRF)
+	r.AddCookie(&http.Cookie{Name: "csrf_token", Value: s.CSRF})
+	r.AddCookie(&http.Cookie{Name: "kynotes_session", Value: s.Cookie})
+	res, err := http.DefaultClient.Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusNoContent {
+		text, _ := io.ReadAll(res.Body)
+		t.Fatal("password change: ", res.Status, string(text))
+	}
+	if err := c.Logout(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAgainstTheRealServer(t *testing.T) {
+	bin := os.Getenv("KYNOTES_SERVER_BIN")
+	if bin == "" {
+		t.Skip("KYNOTES_SERVER_BIN is not set")
+	}
+	core := filepath.Join(t.TempDir(), "kynotes-core")
+	if out, err := exec.Command("go", "build", "-tags", "kynotes_loopback", "-o", core, "../../cmd/kynotes-core").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &server{t: t, bin: bin, addr: free.Addr().String(), dir: t.TempDir()}
+	free.Close()
+	s.start()
+	t.Cleanup(s.stop)
+	origin := "http://" + s.addr
+
+	a, b := launch(t, core, "A"), launch(t, core, "B")
+	if f := a.try("signIn", args{"origin": origin, "username": user, "password": "wrong password"}, nil); f == nil {
+		t.Fatal("a wrong password signed in")
+	}
+	if f := a.try("signIn", args{"origin": origin, "username": user, "password": firstPassword}, nil); f == nil || !strings.Contains(f.Message, "web app") {
+		t.Fatal("a password an administrator set must be changed first:", f)
+	}
+	choosePassword(t, origin)
+	a.signIn(origin) // makes the account's keys
+	b.signIn(origin) // opens them
+
+	// A notebook; the server may ask for the password again.
+	var book row
+	if f := a.try("createNotebook", args{"name": "Garden"}, &book); f != nil {
+		if f.Code != "password" {
+			t.Fatal(f)
+		}
+		a.call("createNotebook", args{"name": "Garden", "password": password}, &book)
+	}
+	var section, page row
+	a.call("createSection", args{"notebook": book.ID, "name": "Plans", "color": "green"}, &section)
+	a.call("createPage", args{"notebook": book.ID, "section": section.ID, "name": "Beds"}, &page)
+	a.edit(page.ID, args{"op": "text", "path": "0.0", "text": "Tomatoes by the south wall"})
+	a.edit(page.ID, args{"op": "style", "path": "0.0", "start": 0, "end": 8, "style": "bold", "on": true})
+	a.edit(page.ID, args{"op": "append", "type": "checkListItem"})
+	a.edit(page.ID, args{"op": "text", "path": "0.1", "text": "Buy string"})
+	a.edit(page.ID, args{"op": "stroke", "stroke": args{"tool": "pen", "color": "green", "size": 4, "points": []float64{10, 10, 0.5, 60, 40, 0.7}}})
+	a.flush()
+
+	// The other device reads it.
+	b.until("the page", func() bool {
+		b.try("sync", nil, nil)
+		books := b.list("notebooks", nil)
+		return len(books) == 1 && books[0].Name == "Garden" && len(b.list("search", args{"query": "tomatoes"})) == 1
+	})
+	folders := b.list("folders", args{"notebook": book.ID})
+	pages := b.list("pages", args{"notebook": book.ID, "section": folders[0].ID})
+	if folders[0].Title != "Plans" || len(pages) != 1 || pages[0].Title != "Beds" {
+		t.Fatal(folders, pages)
+	}
+	shared := pages[0].ID
+	var view struct {
+		View struct {
+			Blocks  []struct{ Type, Text string }
+			Strokes []struct{ Tool, Color string }
+		}
+	}
+	b.call("openPage", args{"id": shared}, &view)
+	if v := view.View; len(v.Blocks) != 2 || v.Blocks[0].Text != "Tomatoes by the south wall" || v.Blocks[1].Type != "checkListItem" || len(v.Strokes) != 1 || v.Strokes[0].Color != "green" {
+		t.Fatalf("%+v", v)
+	}
+
+	t.Run("attachment", func(t *testing.T) {
+		a.t, b.t = t, t
+		data := bytes.Repeat([]byte("0123456789abcdef"), 400_000) // more than one chunk
+		from, to := filepath.Join(t.TempDir(), "seeds.txt"), filepath.Join(t.TempDir(), "back.txt")
+		if err := os.WriteFile(from, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		a.call("addFile", args{"id": shared, "path": from}, nil)
+		var files []struct {
+			ID, Name, Type string
+			Size           int64
+		}
+		b.call("files", args{"id": shared}, &files)
+		if len(files) != 1 || files[0].Name != "seeds.txt" || files[0].Size != int64(len(data)) || !strings.HasPrefix(files[0].Type, "text/plain") {
+			t.Fatal(files)
+		}
+		b.call("saveFile", args{"id": shared, "file": files[0].ID, "path": to}, nil)
+		if got, err := os.ReadFile(to); err != nil || !bytes.Equal(got, data) {
+			t.Fatal("the file came back different", err)
+		}
+		b.call("removeFile", args{"id": shared, "file": files[0].ID}, nil)
+		a.call("files", args{"id": shared}, &files)
+		if len(files) != 0 {
+			t.Fatal(files)
+		}
+	})
+
+	t.Run("share link", func(t *testing.T) {
+		a.t, b.t = t, t
+		var link struct{ URL string }
+		a.call("share", args{"id": shared, "days": 1}, &link)
+		if !strings.HasPrefix(link.URL, origin+"/") || !strings.Contains(link.URL, "#") {
+			t.Fatal(link)
+		}
+		var links []struct{ ID string }
+		a.call("shares", nil, &links)
+		if len(links) != 1 {
+			t.Fatal(links)
+		}
+		a.call("revokeShare", args{"id": links[0].ID}, nil)
+		a.call("shares", nil, &links)
+		if len(links) != 0 {
+			t.Fatal(links)
+		}
+	})
+
+	t.Run("offline edits and a conflict", func(t *testing.T) {
+		a.t, b.t, s.t = t, t, t
+		s.stop()
+		a.edit(shared, args{"op": "text", "path": "0.0", "text": "Beans, says A"})
+		b.edit(shared, args{"op": "text", "path": "0.0", "text": "Peas, says B"})
+		b.call("rename", args{"id": shared, "name": "Beds 2027"}, nil)
+		if a.unsent() == 0 {
+			t.Fatal("an offline edit is not kept")
+		}
+		s.start()
+		a.flush()
+		b.flush()
+		var copies []row
+		b.until("the conflicting copy", func() bool {
+			copies = b.list("search", args{"query": "peas"})
+			return len(copies) == 1
+		})
+		if got := b.text(shared); !strings.Contains(got, "Beans") {
+			t.Fatal("the server's text did not win:", got)
+		}
+		defer func() {
+			if t.Failed() {
+				for _, d := range []*device{a, b} {
+					t.Log(d.name, d.list("pages", args{"notebook": book.ID, "section": folders[0].ID}), d.text(shared), d.list("search", args{"query": "peas"}), d.events)
+				}
+			}
+		}()
+		a.until("both texts, and the title B chose on its copy", func() bool {
+			a.try("sync", nil, nil)
+			p := a.list("pages", args{"notebook": book.ID, "section": folders[0].ID})
+			return len(p) == 2 && len(a.list("search", args{"query": "peas"})) == 1 && strings.Contains(a.text(shared), "Beans") &&
+				(p[0].Title == "Beds 2027 (conflicting copy)" || p[1].Title == "Beds 2027 (conflicting copy)")
+		})
+	})
+
+	t.Run("nothing readable reaches the server or the disk", func(t *testing.T) {
+		secrets := []string{"Tomatoes", "Buy string", "Beans", "Peas", "Garden", "Plans", "Beds", password, base64.StdEncoding.EncodeToString([]byte(password))}
+		for _, dir := range []string{s.dir, a.dir, b.dir} {
+			err := filepath.WalkDir(dir, func(path string, e os.DirEntry, err error) error {
+				if err != nil || !e.Type().IsRegular() {
+					return err
+				}
+				data, err := os.ReadFile(path)
+				for _, secret := range secrets {
+					if bytes.Contains(data, []byte(secret)) {
+						return fmt.Errorf("%q is readable in %s", secret, filepath.Base(path))
+					}
+				}
+				return err
+			})
+			if err != nil {
+				t.Error(err)
+			}
+		}
+	})
+
+	a.t, b.t, s.t = t, t, t
+	a.call("signOut", nil, nil)
+	b.call("signOut", nil, nil)
+}
