@@ -3,3 +3,5 @@
 /repo/
 *.flatpak
 /.claude/worktrees/
+# Memory dumps hold the environment, tokens included.
+core.[0-9]*
