@@ -50,3 +50,38 @@ jobs:
         run: |
           (cd server && CGO_ENABLED=0 go build -o "$RUNNER_TEMP/kynotes-server" ./cmd/kynotes-server)
           cd core && KYNOTES_SERVER_BIN="$RUNNER_TEMP/kynotes-server" go test -count=1 -v -tags kynotes_loopback ./internal/realserver
+
+  # Builds the window in the KDE SDK and runs every ctest there.
+  window:
+    name: window ${{ matrix.brand }}
+    needs: core
+    strategy:
+      fail-fast: false
+      matrix:
+        brand: [ky, krotri]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Flatpak and the SDK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak
+          flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          for attempt in 1 2 3; do
+            flatpak install --user -y --noninteractive flathub org.kde.Platform//6.11 org.kde.Sdk//6.11 org.freedesktop.Sdk.Extension.golang//25.08 && break
+            test "$attempt" -lt 3
+            sleep 20
+          done
+      - name: Build and test
+        env:
+          BRAND: ${{ matrix.brand }}
+        run: |
+          # shellcheck disable=SC2016 # the shell in the SDK reads BRAND
+          flatpak run --user --devel --share=network --filesystem="$PWD" --env=BRAND="$BRAND" \
+            --env=PATH=/usr/lib/sdk/golang/bin:/usr/bin --command=bash org.kde.Sdk//6.11 -euc '
+              cmake -G Ninja -S . -B build -DKY_BRAND="$BRAND"
+              cmake --build build
+              ctest --test-dir build --output-on-failure -j2'
