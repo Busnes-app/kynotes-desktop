@@ -1,0 +1,10 @@
+#pragma once
+// Written by CMake from packaging/brand/${KY_BRAND}.json.
+#define KY_BRAND_ID "@KY_BRAND@"
+#define KY_NAME "@KY_NAME@"
+#define KY_ACCOUNT "@KY_ACCOUNT@"
+#define KY_OPERATOR_LINE "@KY_OPERATOR_LINE@"
+#define KY_EULA_URL "@KY_EULA_URL@"
+#define KY_PRIVACY_URL "@KY_PRIVACY_URL@"
+#define KY_VERSION "@PROJECT_VERSION@"
+#define KY_APP_ID "com.kysecurity.notes"

@@ -11,6 +11,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"mime"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
@@ -57,7 +59,6 @@ type params struct {
 	Days     int      `json:"days"`
 	File     string   `json:"file"`
 	Path     string   `json:"path"`
-	Type     string   `json:"type"`
 	Query    string   `json:"query"`
 	User     string   `json:"user"`
 	Key      string   `json:"key"`
@@ -411,7 +412,11 @@ func (a *app) call(ctx context.Context, method string, p params) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return e.AddFile(ctx, p.ID, filepath.Base(p.Path), p.Type, data)
+		kind := mime.TypeByExtension(filepath.Ext(p.Path))
+		if kind == "" {
+			kind = http.DetectContentType(data)
+		}
+		return e.AddFile(ctx, p.ID, filepath.Base(p.Path), kind, data)
 	case "saveFile":
 		_, data, err := e.ReadFile(ctx, p.ID, p.File)
 		if err != nil {

@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.kysecurity.notes</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>@KY_NAME@</name>
+  <summary>End-to-end encrypted notebooks</summary>
+  <developer id="com.kysecurity">
+    <name>@KY_DEVELOPER@</name>
+  </developer>
+  <description>
+    <p>@KY_NAME@ keeps notebooks, sections and pages in sync across your devices. Pages are encrypted on this device before they leave it, so the server never sees what you write.</p>
+    <ul>
+      <li>Write offline. Changes are kept on this device and sent when the server is back.</li>
+      <li>Search every page on this device. The search never leaves it.</li>
+      <li>View and draw ink with a pen, a finger or a mouse.</li>
+      <li>Attach files, and share a page through an encrypted link.</li>
+      <li>Works on the desktop and on Linux phones.</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">com.kysecurity.notes.desktop</launchable>
+  <url type="homepage">@KY_HOMEPAGE@</url>
+  <categories>
+    <category>Office</category>
+    <category>Utility</category>
+  </categories>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+    <control>touch</control>
+    <control>tablet</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@PROJECT_VERSION@" date="2026-12-22">
+      <description>
+        <p>First version.</p>
+      </description>
+    </release>
+  </releases>
+</component>
