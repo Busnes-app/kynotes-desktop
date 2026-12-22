@@ -53,8 +53,50 @@ type server struct {
 	cmd       *exec.Cmd
 }
 
+// private makes a folder for a server's or a device's data in this user's cache, not in the shared
+// /tmp, and refuses one that somebody else could reach or replace.
+func private(t *testing.T) string {
+	t.Helper()
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Join(cache, "kynotes-realserver-test")
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp(base, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Error(err)
+		}
+		_ = os.Remove(base) // when it was the last one
+	})
+	onlyOurs(t, dir)
+	return dir
+}
+
+func onlyOurs(t *testing.T, dir string) {
+	t.Helper()
+	if info, err := os.Stat(dir); err != nil || info.Mode().Perm()&0o077 != 0 {
+		t.Fatal("others can read the data folder", err)
+	}
+	for at := dir; ; at = filepath.Dir(at) {
+		if info, err := os.Stat(at); err != nil || info.Mode().Perm()&0o002 != 0 {
+			t.Fatalf("others can write to %s, above the data folder (%v)", at, err)
+		}
+		if at == filepath.Dir(at) {
+			return
+		}
+	}
+}
+
 func (s *server) start() {
 	s.t.Helper()
+	onlyOurs(s.t, s.dir)
 	cmd := exec.Command(s.bin)
 	cmd.Dir = s.dir
 	cmd.Env = append(cleanEnv(),
@@ -129,7 +171,7 @@ type device struct {
 
 func launch(t *testing.T, bin, name string, env ...string) *device {
 	t.Helper()
-	d := &device{t: t, name: name, dir: t.TempDir(), wait: map[int]chan reply{}}
+	d := &device{t: t, name: name, dir: private(t), wait: map[int]chan reply{}}
 	cmd := exec.Command(bin, "-data", d.dir)
 	cmd.Env, cmd.Stderr = append(cleanEnv(), env...), os.Stderr
 	d.in, _ = cmd.StdinPipe()
@@ -313,7 +355,7 @@ func TestAgainstTheRealServer(t *testing.T) {
 // this machine. The krotri core is built as it is released, so it gets HTTPS: a small proxy in
 // front of the server, with a certificate from an authority that only these processes trust.
 func against(t *testing.T, bin string, krotri bool) {
-	core := filepath.Join(t.TempDir(), "kynotes-core")
+	core := filepath.Join(private(t), "kynotes-core")
 	build := []string{"build", "-o", core, "-tags", "kynotes_loopback"}
 	windowVar := "KYNOTES_WINDOW_TEST"
 	if krotri {
@@ -328,7 +370,7 @@ func against(t *testing.T, bin string, krotri bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &server{t: t, bin: bin, addr: free.Addr().String(), dir: t.TempDir()}
+	s := &server{t: t, bin: bin, addr: free.Addr().String(), dir: private(t)}
 	free.Close()
 	s.start()
 	t.Cleanup(s.stop)
@@ -356,7 +398,7 @@ func against(t *testing.T, bin string, krotri bool) {
 	// The window signs in, makes a notebook and writes a page; A reads it.
 	if window := os.Getenv(windowVar); window != "" {
 		cmd := exec.Command(window, "realServer")
-		cmd.Env = append(cleanEnv(), "HOME="+t.TempDir(), "KYNOTES_WINDOW_LOGIN="+strings.Join([]string{origin, user, password}, "|"),
+		cmd.Env = append(cleanEnv(), "HOME="+private(t), "KYNOTES_WINDOW_LOGIN="+strings.Join([]string{origin, user, password}, "|"),
 			"QT_QPA_PLATFORM=offscreen", "QT_QUICK_BACKEND=software", "QT_FORCE_STDERR_LOGGING=1")
 		cmd.Env = append(cmd.Env, trust...)
 		if screens := os.Getenv("KYNOTES_SCREENS"); screens != "" {
@@ -424,7 +466,7 @@ func against(t *testing.T, bin string, krotri bool) {
 	t.Run("attachment", func(t *testing.T) {
 		a.t, b.t = t, t
 		data := bytes.Repeat([]byte("0123456789abcdef"), 400_000) // more than one chunk
-		from, to := filepath.Join(t.TempDir(), "seeds.txt"), filepath.Join(t.TempDir(), "back.txt")
+		from, to := filepath.Join(private(t), "seeds.txt"), filepath.Join(private(t), "back.txt")
 		if err := os.WriteFile(from, data, 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -583,7 +625,7 @@ func secureProxy(t *testing.T, plain string) (origin, authority string) {
 	caDER := sign(ca, ca, caKey.Public(), caKey)
 	leaf := sign(&x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "localhost"}, DNSNames: []string{"localhost"},
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}, ca, key.Public(), caKey)
-	authority = filepath.Join(t.TempDir(), "authority.pem")
+	authority = filepath.Join(private(t), "authority.pem")
 	if err := os.WriteFile(authority, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER}), 0o600); err != nil {
 		t.Fatal(err)
 	}

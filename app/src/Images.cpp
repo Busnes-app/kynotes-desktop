@@ -57,6 +57,12 @@ bool Pictures::put(const QString &id, const QByteArray &data)
     return true;
 }
 
+void Pictures::clear()
+{
+    const QMutexLocker lock(&s_lock);
+    s_pictures.clear();
+}
+
 QImage Pictures::requestImage(const QString &id, QSize *size, const QSize &requested)
 {
     const QMutexLocker lock(&s_lock);

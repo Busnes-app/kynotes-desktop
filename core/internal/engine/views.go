@@ -54,18 +54,28 @@ func (e *Engine) Notebooks() []Notebook {
 		if b.Role == "" && b.Name == "" && b.problem == "" {
 			continue // still being read for the first time
 		}
-		n := Notebook{ID: b.ID, Name: b.Name, CanWrite: b.canWrite(), CanDelete: b.Role == "owner" && !b.gone, Problem: b.problem, Unreadable: len(b.Unreadable), Pages: len(e.items(b.ID, "page"))}
+		n := Notebook{ID: b.ID, Name: b.Name, CanWrite: b.canWrite() && !e.locked(b), CanDelete: b.Role == "owner" && !b.gone, Problem: b.problem, Unreadable: len(b.Unreadable), Pages: len(e.items(b.ID, "page"))}
 		if n.Name == "" {
 			n.Name = "Locked notebook"
 			if b.Shared == 0 {
 				n.Name = "Unfinished notebook"
 				n.Problem = cmp.Or(n.Problem, "This notebook has no encryption key yet. Open it in the web app to finish setting it up, or delete it.")
+			} else if b.unnamed {
+				n.Name = "Unnamed notebook"
 			} else {
 				n.Problem = cmp.Or(n.Problem, errNoKey.Error())
 			}
 		}
+		if b.canWrite() && e.locked(b) {
+			n.Problem = cmp.Or(n.Problem, errNoKey.Error())
+		}
 		if n.Unreadable > 0 {
 			n.Problem = cmp.Or(n.Problem, "Some pages cannot be opened with the keys this device has.")
+		}
+		if b.unnamed && b.Name == "" {
+			n.Problem = cmp.Or(n.Problem, "This notebook's name cannot be opened. Its pages still sync. Renaming the notebook replaces the name.")
+		} else if b.unnamed {
+			n.Problem = cmp.Or(n.Problem, "This notebook's current name cannot be opened, so you see the last one this device could read. Its pages still sync. Renaming the notebook replaces the name.")
 		}
 		out = append(out, n)
 	}

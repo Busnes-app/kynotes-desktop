@@ -25,6 +25,11 @@ Flickable {
         else
             root.forceActiveFocus()
     }
+    function forget() {
+        choose(false)
+        busy = krotriAddress = false
+        server.text = user.text = ""
+    }
     // Before a password is typed: is this Krotri's own address?
     function check() {
         problem = ""

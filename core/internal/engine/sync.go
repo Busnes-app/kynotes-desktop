@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -170,7 +171,7 @@ func (e *Engine) openBook(ctx context.Context, c api.Container, force bool) erro
 		return err
 	}
 	fresh := b.ring != nil && b.problem == "" && !force && b.Generation == c.KeyGeneration && b.Shared == c.SharedGeneration && time.Since(b.keyed) < keysFor
-	if fresh && b.MetaVersion == c.MetaVersion {
+	if fresh && b.MetaVersion == c.MetaVersion && !b.unnamed {
 		e.mu.Unlock()
 		return nil
 	}
@@ -223,23 +224,23 @@ func (e *Engine) openBook(ctx context.Context, c api.Container, force bool) erro
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	next := book{Shared: c.SharedGeneration, Generation: c.KeyGeneration, ring: ring}
-	name := b.Name
-	if meta, _ := base64.StdEncoding.DecodeString(c.MetaCiphertext); len(meta) > 0 {
-		if key := next.readKey(c.KeyGeneration); key != nil {
-			n, migrated, err := notecrypto.OpenContainerName(key, c.ID, meta, known.Objects < 2)
-			if migrated {
-				if known.Objects != 2 {
-					known.Objects = 2
-					if err := e.saveTrust(e.trust); err != nil {
-						return err
-					}
-				}
-			} else if known.Objects == 2 {
-				return errOldName
+	name, unnamed := b.Name, false
+	// Without the current generation's key nothing is decided about the name.
+	if c.MetaCiphertext != "" && next.readKey(c.KeyGeneration) != nil {
+		n, generation, marked := next.openName(c)
+		if generation != 0 && !marked && known.Objects == 2 {
+			return errOldName
+		}
+		if marked && known.Objects != 2 {
+			known.Objects = 2
+			if err := e.saveTrust(e.trust); err != nil {
+				return err
 			}
-			if err == nil {
-				name = n
-			}
+		}
+		if generation == c.KeyGeneration {
+			name = n
+		} else {
+			unnamed = generation == 0 || n != name
 		}
 	}
 	if known.Objects == 2 && !b.Migrated {
@@ -252,7 +253,8 @@ func (e *Engine) openBook(ctx context.Context, c api.Container, force bool) erro
 			}
 		}
 	}
-	changed := b.Name != name || b.Role != role || b.keyed.IsZero()
+	changed := b.Name != name || b.unnamed != unnamed || b.Role != role || b.keyed.IsZero()
+	b.unnamed = unnamed
 	b.Name, b.Role, b.Kind, b.MetaVersion, b.Migrated = name, role, c.Kind, c.MetaVersion, known.Objects == 2
 	b.Generation, b.Shared, b.ring = c.KeyGeneration, c.SharedGeneration, ring
 	if !fresh {
@@ -262,6 +264,27 @@ func (e *Engine) openBook(ctx context.Context, c api.Container, force bool) erro
 		e.notify(Event{Kind: "tree"})
 	}
 	return e.st.Put("book-"+b.ID, b)
+}
+
+// openName opens a notebook's name with the current generation's key, or else with an older one this
+// device accepted, and says which. Generation 0 means that no key opens it.
+//
+// A rotation and the name sealed again under its key are two requests, the second made by the
+// browser that rotated. Until it arrives, or when it never does, the name is still under an older
+// key: that is no rollback. A name that opens without the migration marker is one, whatever its
+// key, so both formats are read here and the caller refuses.
+func (b *book) openName(c api.Container) (name string, generation int64, marked bool) {
+	meta, _ := base64.StdEncoding.DecodeString(c.MetaCiphertext)
+	for _, g := range slices.Backward(slices.Sorted(maps.Keys(b.ring))) {
+		key := b.readKey(g)
+		if key == nil || g > c.KeyGeneration {
+			continue
+		}
+		if name, marked, err := notecrypto.OpenContainerName(key, c.ID, meta, true); err == nil {
+			return name, g, marked
+		}
+	}
+	return "", 0, false
 }
 
 func (e *Engine) readKeys(ctx context.Context, c api.Container, pins map[string]string, known keyState) (openedRing, string, map[string]string, error) {
@@ -874,12 +897,27 @@ func (e *Engine) conflicted(ctx context.Context, id, target, conflict string) er
 // StepUpNeeded: the server wants the password again before it takes keys.
 var StepUpNeeded = errors.New("Enter your password to create a notebook.")
 
+// maxNameBytes keeps a sealed name under the server's 4096 bytes. A longer one is refused before a
+// notebook is made that could never get its name.
+const maxNameBytes = 2000
+
+func bookName(raw string) (string, error) {
+	name := strings.TrimSpace(raw)
+	if name == "" {
+		return "", ErrName
+	}
+	if len(name) > maxNameBytes {
+		return "", errors.New("That name is too long.")
+	}
+	return name, nil
+}
+
 // CreateNotebook makes a notebook and its first key. If the server wants the password first, the
 // half-made notebook is finished by the next call.
 func (e *Engine) CreateNotebook(ctx context.Context, name string) (string, error) {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return "", ErrName
+	name, err := bookName(name)
+	if err != nil {
+		return "", err
 	}
 	if e.api == nil {
 		e.mu.Lock()
@@ -949,9 +987,9 @@ func (e *Engine) reopen(ctx context.Context, id string) error {
 }
 
 func (e *Engine) RenameNotebook(ctx context.Context, id, name string) error {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return ErrName
+	name, err := bookName(name)
+	if err != nil {
+		return err
 	}
 	if e.api == nil {
 		e.mu.Lock()
@@ -970,6 +1008,9 @@ func (e *Engine) RenameNotebook(ctx context.Context, id, name string) error {
 	e.mu.Lock()
 	b := *e.books[id]
 	e.mu.Unlock()
+	if !b.canWrite() {
+		return ErrReadOnly
+	}
 	key := b.writeKey()
 	if key == nil {
 		return errNoKey

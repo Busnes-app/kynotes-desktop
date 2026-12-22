@@ -76,20 +76,28 @@ Kirigami.AbstractApplicationWindow {
     }
 
     function refreshState(done) {
+        const who = i => i.signedIn || i.demo ? JSON.stringify([i.demo, i.origin, i.username]) : ""
         Core.call("state", {}, result => {
-            const was = inside
+            const changed = who(result) !== who(info)
+            if (changed && inside)
+                forget()
             info = result
             ready = true
-            if (inside && !was)
+            if (changed)
                 refresh()
-            if (!inside) {
-                notebooks = []; folders = []; pages = []
-                notebook = section = page = ""
-                view = "notes"; pane = "nav"
-                editor.clear()
-            }
             if (done) done()
         })
+    }
+    // The account ended or is another one. Whatever the window holds of it goes here, seen or not:
+    // each part that keeps something has its own forget().
+    function forget() {
+        Core.forget()
+        soon.stop()
+        for (const part of [names, confirm, picker, toast, signInForm, sidebar, list, editor])
+            part.forget()
+        notebooks = []; folders = []; pages = []
+        notebook = section = page = ""
+        view = "notes"; pane = "nav"
     }
     // Reads the lists again and keeps the user where they are, or as near as still exists.
     function refresh(done) {
@@ -181,9 +189,10 @@ Kirigami.AbstractApplicationWindow {
     }
     function signOut() {
         if (info.demo) {
-            ask("signOut", {}, () => refreshState())
+            leave()
             return
         }
+        editor.saveTitle() // or it would not be counted
         ask("unsent", {}, r => confirm.ask({
             title: i18n("Sign out?"),
             message: r.count > 0
@@ -191,9 +200,11 @@ Kirigami.AbstractApplicationWindow {
                         "%1 changes have not reached the server and will be lost. Notes on this device are deleted; the rest stay on the server.", r.count)
                 : i18n("Notes on this device are deleted. They stay on the server."),
             action: i18n("Sign out"),
-            done: () => ask("signOut", {}, () => refreshState())
+            done: leave
         }))
     }
+    // Also after an error the account is closed.
+    function leave() { Core.call("signOut", {}, (result, error) => refreshState(() => { if (error) fail(error) })) }
 
     Component.onCompleted: refreshState()
 
@@ -201,6 +212,8 @@ Kirigami.AbstractApplicationWindow {
     Connections {
         target: Core
         function onEvent(kind, id, to, text) {
+            if (!win.inside && kind !== "status" && kind !== "session")
+                return
             switch (kind) {
             case "tree":
                 soon.restart()
@@ -255,6 +268,7 @@ Kirigami.AbstractApplicationWindow {
         anchors.bottomMargin: Qt.inputMethod.visible ? Math.min(parent.height / 2, Qt.inputMethod.keyboardRectangle.height / Screen.devicePixelRatio) : 0
 
         SignIn {
+            id: signInForm
             anchors.fill: parent
             app: win
             visible: win.ready && !win.inside

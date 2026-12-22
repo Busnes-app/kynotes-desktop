@@ -9,6 +9,8 @@ First version, 0.1.0.
   self-hosted server" and does not take krotri.app addresses there. Signing in with a Krotri
   Account is not available yet.
 - The server of the account shows next to its name.
+- Signing out also clears a link or text copied from the app from the clipboard.
+- A notebook whose current key this device does not have is read only, and says so.
 - An offline demo.
 - Notebooks, sections, section groups and pages, with a block editor and ink.
 - Offline changes, sync, and a copy of your text when two devices change the same page.

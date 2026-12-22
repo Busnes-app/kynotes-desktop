@@ -7,6 +7,11 @@ Rectangle {
     property var app
     color: Theme.sidebar
 
+    function forget() {
+        books.close()
+        menu.close()
+        menu.folder = {}
+    }
     function folderMenu(folder, item) {
         menu.folder = folder
         menu.openAt(item)

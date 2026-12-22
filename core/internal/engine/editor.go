@@ -62,7 +62,7 @@ func (e *Engine) OpenPage(id string) (Page, error) {
 func (e *Engine) page(ed *editor, i *Item) Page {
 	b := e.books[i.Container]
 	return Page{ID: i.ID, Notebook: i.Container, Section: e.sectionOf(i), Title: i.Title, Problem: i.Problem, SavedAt: i.SavedAt,
-		CanWrite: b != nil && b.canWrite() && ed.doc.ReadOnly() == "", Pending: i.Pending || ed.dirty,
+		CanWrite: b != nil && b.canWrite() && !e.locked(b) && ed.doc.ReadOnly() == "", Pending: i.Pending || ed.dirty,
 		CanUndo: len(ed.undo) > 0, CanRedo: len(ed.redo) > 0, Local: e.objects[i.ID] == nil, View: ed.doc.View()}
 }
 
@@ -163,7 +163,7 @@ func (e *Engine) commit(id string) {
 		ed.dirty = false
 		return
 	}
-	if err := e.change(id, map[string]any{"body": body}); err != nil {
+	if err := e.record(id, map[string]any{"body": body}); err != nil {
 		e.problem = "This page could not be saved on this device: " + err.Error()
 		e.notify(Event{Kind: "status"})
 		return

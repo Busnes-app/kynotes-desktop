@@ -14,6 +14,12 @@ Sheet {
         done = o.done
         open()
     }
+    function forget() {
+        close()
+        title = selected = ""
+        options = []
+        done = null
+    }
     Column {
         width: parent.width
         Repeater {

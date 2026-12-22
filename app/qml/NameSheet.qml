@@ -25,6 +25,11 @@ Sheet {
         field.input.forceActiveFocus()
         field.input.selectAll()
     }
+    function forget() {
+        close()
+        title = action = label = hint = field.text = ""
+        done = null
+    }
     function submit() {
         if (field.text.trim() === "")
             return

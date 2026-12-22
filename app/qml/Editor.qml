@@ -26,8 +26,17 @@ Rectangle {
         pageId = ""
         page = null
         current = null
-        drawing = false
+        drawing = waiting = naming = false
+        typed = title.text = ""
         blockModel.replace([])
+    }
+    function forget() {
+        titleTimer.stop()
+        title.dirty = false // there is no account left to save it to
+        clear()
+        menu.close()
+        for (const sheet of [files, share, links])
+            sheet.forget()
     }
     function load(id, toName) {
         const fresh = id !== pageId
@@ -366,12 +375,8 @@ Rectangle {
     FilesSheet { id: files; editor: root }
     ShareSheet { id: share; editor: root }
     LinkSheet { id: links; editor: root }
-    TextEdit { id: clip; visible: false; textFormat: TextEdit.PlainText }
     function copy(text, message) {
-        clip.text = text
-        clip.selectAll()
-        clip.copy()
-        clip.text = ""
+        Core.copy(text)
         app.say(message)
     }
     function copyText() { app.ask("pageText", { id: pageId }, r => copy(r.text, i18n("Text copied."))) }

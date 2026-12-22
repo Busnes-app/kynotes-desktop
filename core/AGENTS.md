@@ -22,6 +22,14 @@ order.
   this device's becomes a "(conflicting copy)" page, saved before the conflict is closed.
 - A changed colleague key closes the notebook until the user accepts it. A verified mark belongs
   to one key.
+- After a notebook's migration marker, a name that opens without it is a rollback: the notebook
+  stops. A name that does not open at all, or only with an older key, is not: a rotation comes
+  before the new name. The last name stays and the pages sync.
+- An account ends before anything else happens: `close` in `main.go` cancels its calls and waits
+  until each is answered, so nothing of it is said or written after the sign-out is answered.
+- What leaves the engine's lock is a copy. Return values, not pointers into its maps.
+- Refuse before the first upload or save what is certain to fail later: read only, no key, a name
+  or file too large. What was typed before a notebook closed is still kept (`record`).
 - Paths in edits are `<box>.<index>...`; offsets are UTF-16 units, as Qt counts.
 - Unknown JSON goes through `json.RawMessage`; round-trip tests in `doc` prove it.
 - The keyring service and item names stay as they are: changing one signs everybody out.

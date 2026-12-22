@@ -13,6 +13,10 @@ text), `InkItem` (strokes), `Images` (icons and decrypted pictures). `qml/` is e
   those changes would otherwise be saved as an edit.
 - `Editor.ask()` shows only the answer to its newest question. `structure()` waits for the answer
   because it moves paths; `apply()` does not.
+- Whatever keeps something of an account, seen or not, clears it in its own `forget()`, and
+  `Main.forget()` calls that. `tests/accounts_test.cpp` looks through every property of the window
+  for what a former account left; fill the new part there too.
+- A dialog shows only the answer to its newest question (`seq`): by then the page may be another.
 - ListView sets `x` on its rows; give a row a margin inside itself.
 - User text goes through `i18n`. Messages from the core are English.
 - Give a control the test needs an `objectName`.

@@ -219,6 +219,7 @@ Item {
             width: Math.min(parent.width, implicitWidth)
             height: implicitWidth > 0 ? width * implicitHeight / implicitWidth : 0
             asynchronous: true
+            cache: false // Core keeps the picture, and drops it with the account
             fillMode: Image.PreserveAspectFit
             Accessible.role: Accessible.Graphic
             Accessible.name: root.b_name

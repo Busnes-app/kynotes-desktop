@@ -118,18 +118,37 @@ func (e *Engine) writable(container string) (*book, error) {
 	if !b.canWrite() {
 		return nil, ErrReadOnly
 	}
+	if e.locked(b) {
+		return nil, errNoKey
+	}
 	return b, nil
 }
 
-// change records a change to an existing object.
+// locked reports that nothing can be sent to a notebook: it has no key, or this device was not
+// given the current one. While this run has not read the keys yet, that is not known.
+func (e *Engine) locked(b *book) bool {
+	return e.api != nil && (b.Shared == 0 || b.ring != nil && b.writeKey() == nil)
+}
+
+// change records a change to an existing object, if the notebook takes changes.
 func (e *Engine) change(id string, set map[string]any) error {
-	id = e.real(id)
 	i := e.item(id)
 	if i == nil {
 		return ErrGone
 	}
 	if _, err := e.writable(i.Container); err != nil {
 		return err
+	}
+	return e.record(id, set)
+}
+
+// record keeps a change on this device whether or not it can be sent: what was typed before the
+// notebook closed is not lost.
+func (e *Engine) record(id string, set map[string]any) error {
+	id = e.real(id)
+	i := e.item(id)
+	if i == nil {
+		return ErrGone
 	}
 	raw, err := withFields(i.raw, set)
 	if err != nil {

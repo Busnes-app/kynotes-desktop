@@ -2,7 +2,8 @@
 
 #include "Images.h"
 
-#include <QCoreApplication>
+#include <QClipboard>
+#include <QGuiApplication>
 #include <QDebug>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -88,6 +89,25 @@ void Core::fail()
     if (m_stopping)
         return;
     Q_EMIT runningChanged();
+}
+
+void Core::copy(const QString &text)
+{
+    m_copied = text;
+    QGuiApplication::clipboard()->setText(text);
+}
+
+void Core::forget()
+{
+    m_waiting.clear();
+    Pictures::clear();
+    // Text copied with the keyboard is ours too; what another app copied since stays.
+    QClipboard *clipboard = QGuiApplication::clipboard();
+    if (clipboard->ownsClipboard() || (!m_copied.isEmpty() && clipboard->text() == m_copied))
+        clipboard->clear();
+    if (clipboard->ownsSelection())
+        clipboard->clear(QClipboard::Selection);
+    m_copied.clear();
 }
 
 bool Core::putPicture(const QString &id, const QString &base64)

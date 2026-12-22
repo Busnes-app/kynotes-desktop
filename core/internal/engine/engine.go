@@ -104,6 +104,7 @@ type book struct {
 	ring    map[int64][]byte
 	keyed   time.Time // when ring was read
 	problem string
+	unnamed bool // the server's copy of the name does not open; Name is the last one that did
 	gone    bool // no longer listed; kept because it holds unsent edits
 }
 

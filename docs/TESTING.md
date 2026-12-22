@@ -7,8 +7,9 @@ ctest --test-dir build --output-on-failure   # everything below but the real ser
 | Test | What it covers |
 | --- | --- |
 | `core` | server vectors, page round trips, storage, keyring, TLS floor, order keys, demo |
-| `core-loopback` | the engine against a fake server: lost answers, conflicts, key changes, rollback |
+| `core-loopback` | the engine against a fake server: lost answers, conflicts, key changes, rollback, refusals before anything is sent; sign-out while calls are open |
 | `window` | the real window over the demo, off screen: typing, drawing, search, three sizes, touch targets |
+| `accounts` | the window over a core of the test's own: account A in every part of it, sign out, account B, answers that come late; nothing of A may be left |
 | `metadata` | desktop file, metainfo, phone support, version |
 | `no-loopback-in-krotri` | CMake refuses plain HTTP in a krotri build |
 
@@ -18,12 +19,12 @@ because Ki18n sets it on the engine; other warnings need a fix or a reason.
 ## Real server
 
 Build a server from its repository, then point the test at it. The test starts it on a free
-loopback port with push relays off, data in a temporary folder and made-up accounts, and removes
-all of it at the end. Without the variable the test is skipped.
+loopback port with push relays off, data in a private folder under `~/.cache` and made-up accounts,
+and removes all of it at the end. It refuses a folder that other users can write to. Without the variable the test is skipped.
 
 ```sh
-(cd ../KyNotes-server && go build -o /tmp/kynotes-server ./cmd/kynotes-server)
-cd core && KYNOTES_SERVER_BIN=/tmp/kynotes-server go test -count=1 -v -tags kynotes_loopback ./internal/realserver
+(cd ../KyNotes-server && go build -o ~/.cache/kynotes-server-test ./cmd/kynotes-server)
+cd core && KYNOTES_SERVER_BIN=~/.cache/kynotes-server-test go test -count=1 -v -tags kynotes_loopback ./internal/realserver
 ```
 
 Everything runs twice, side by side, each time with its own server:

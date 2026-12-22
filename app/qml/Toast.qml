@@ -17,6 +17,12 @@ Rectangle {
         else
             timer.restart()
     }
+    function forget() {
+        visible = false
+        timer.stop()
+        message = action = ""
+        act = null
+    }
     visible: false
     z: 100
     width: Math.min(parent.width - 24, Theme.px(460))

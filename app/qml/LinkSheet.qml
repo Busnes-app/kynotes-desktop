@@ -14,6 +14,11 @@ Sheet {
         open()
         field.input.forceActiveFocus()
     }
+    function forget() {
+        close()
+        range = null
+        before = field.text = ""
+    }
     function save(href) {
         close()
         if (href !== "" && !/^[a-z]+:/i.test(href))

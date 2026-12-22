@@ -88,14 +88,17 @@ type app struct {
 	out  *json.Encoder
 	outM sync.Mutex
 
+	turn sync.Mutex // signing in, signing out and the demo come one after the other
+
 	mu      sync.Mutex
 	keeper  *account.Keeper
 	engine  *engine.Engine
 	account engine.Account
 	client  *api.Client
 	demo    bool
+	life    context.Context // ends with the engine
 	stop    context.CancelFunc
-	running sync.WaitGroup
+	running sync.WaitGroup // everything that uses the engine: its sync and the calls in progress
 	problem string
 }
 
@@ -145,7 +148,7 @@ func (a *app) renew() {
 
 // Methods that can wait for the server run beside the reader; the rest answer in the order asked,
 // so typing is never reordered.
-var slow = map[string]bool{"signIn": true, "signOut": true, "sync": true, "createNotebook": true, "renameNotebook": true, "deleteNotebook": true,
+var slow = map[string]bool{"signIn": true, "signOut": true, "demo": true, "sync": true, "createNotebook": true, "renameNotebook": true, "deleteNotebook": true,
 	"files": true, "addFile": true, "saveFile": true, "fileData": true, "removeFile": true, "share": true, "shares": true, "revokeShare": true, "trustKey": true, "search": true}
 
 func (a *app) serve(in io.Reader) {
@@ -179,7 +182,16 @@ func (a *app) answer(ctx context.Context, q request) {
 			return
 		}
 	}
-	result, err := a.call(ctx, q.Method, p)
+	var result any
+	var err error
+	if changesAccount[q.Method] {
+		result, err = a.change(ctx, q.Method, p)
+	} else if s := a.enter(ctx); s != nil {
+		defer s.leave() // after the answer is out
+		result, err = a.call(s, q.Method, p)
+	} else {
+		err = errors.New("not signed in")
+	}
 	if err != nil {
 		f := &failure{Message: err.Error()}
 		var refusal *api.Error
@@ -243,7 +255,7 @@ func (a *app) open(acc engine.Account, c *api.Client) error {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.mu.Lock()
-	a.engine, a.account, a.client, a.demo, a.stop, a.problem = e, acc, c, false, cancel, ""
+	a.engine, a.account, a.client, a.demo, a.life, a.stop, a.problem = e, acc, c, false, ctx, cancel, ""
 	if !a.keeper.Persistent() {
 		a.problem = "Your system has no password store running, so nothing is saved on this device. You will have to sign in again after closing the app, and changes that have not synced by then are lost."
 	}
@@ -252,18 +264,40 @@ func (a *app) open(acc engine.Account, c *api.Client) error {
 	return nil
 }
 
+// close ends the account's engine. When it returns, every call that used the engine has been
+// answered and its last event is out: nothing of this account can follow, on screen or on disk.
 func (a *app) close() {
 	a.mu.Lock()
 	e, stop := a.engine, a.stop
-	a.engine, a.client, a.stop, a.demo, a.account, a.problem = nil, nil, nil, false, engine.Account{}, ""
+	a.engine, a.client, a.life, a.stop, a.demo, a.account, a.problem = nil, nil, nil, nil, false, engine.Account{}, ""
 	a.mu.Unlock()
-	if e != nil {
-		e.Close()
+	if e == nil {
+		return
 	}
-	if stop != nil {
-		stop()
-	}
+	stop()
 	a.running.Wait()
+	e.Close()
+}
+
+// session is one call's hold on the engine that was current when it came in.
+type session struct {
+	context.Context // ends with the call or the engine
+	engine          *engine.Engine
+	client          *api.Client
+	username        string
+	leave           func()
+}
+
+func (a *app) enter(ctx context.Context) *session {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.engine == nil {
+		return nil
+	}
+	a.running.Add(1)
+	ctx, cancel := context.WithCancel(ctx)
+	unhook := context.AfterFunc(a.life, cancel)
+	return &session{ctx, a.engine, a.client, a.account.Username, func() { unhook(); cancel(); a.running.Done() }}
 }
 
 func (a *app) signIn(ctx context.Context, p params) error {
@@ -302,42 +336,57 @@ func (a *app) signOut(ctx context.Context) error {
 		defer cancel()
 		_ = c.Logout(ctx) // offline: the session ends by itself on the server
 	}
-	return a.keeper.Forget()
+	if err := a.keeper.Forget(); err != nil {
+		a.mu.Lock()
+		a.problem = "Signing out could not delete everything on this device: " + err.Error()
+		a.mu.Unlock()
+		return err
+	}
+	return nil
 }
 
-func (a *app) call(ctx context.Context, method string, p params) (any, error) {
+func (a *app) startDemo() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.engine != nil {
+		return errors.New("Sign out first.")
+	}
+	e, err := engine.Demo(brand.Name(), a.notify)
+	if err != nil {
+		return err
+	}
+	a.engine, a.demo, a.account = e, true, engine.Account{Username: engine.DemoUser}
+	a.life, a.stop = context.WithCancel(context.Background())
+	return nil
+}
+
+// The methods that work without an account, or end one.
+var changesAccount = map[string]bool{"state": true, "checkServer": true, "signIn": true, "signOut": true, "demo": true}
+
+func (a *app) change(ctx context.Context, method string, p params) (any, error) {
 	switch method {
 	case "state":
 		return a.state(), nil
 	case "checkServer": // asked while the address is typed, before there is a password; sends nothing
 		_, err := signin.SelfHosted(p.Origin)
 		return map[string]bool{"krotri": errors.Is(err, signin.ErrKrotriAddress)}, nil
+	}
+	a.turn.Lock()
+	defer a.turn.Unlock()
+	// The window may have asked for the state while the account was changing; it asks once more.
+	defer a.send(response{Event: &engine.Event{Kind: "session"}})
+	switch method {
 	case "signIn":
 		return nil, a.signIn(ctx, p)
 	case "signOut":
 		return nil, a.signOut(ctx)
-	case "demo":
-		a.mu.Lock()
-		busy := a.engine != nil
-		a.mu.Unlock()
-		if busy {
-			return nil, errors.New("Sign out first.")
-		}
-		e, err := engine.Demo(brand.Name(), a.notify)
-		if err != nil {
-			return nil, err
-		}
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		a.engine, a.demo, a.account = e, true, engine.Account{Username: engine.DemoUser}
-		return nil, nil
+	default:
+		return nil, a.startDemo()
 	}
-	a.mu.Lock()
-	e, c, user := a.engine, a.client, a.account.Username
-	a.mu.Unlock()
-	if e == nil {
-		return nil, errors.New("not signed in")
-	}
+}
+
+func (a *app) call(ctx *session, method string, p params) (any, error) {
+	e, c, user := ctx.engine, ctx.client, ctx.username
 	made := func(id string, err error) (any, error) { return map[string]string{"id": id}, err }
 	switch method {
 	case "status":

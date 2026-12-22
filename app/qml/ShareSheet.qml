@@ -8,9 +8,23 @@ Sheet {
     property int days: 7
     property bool busy: false
     property string problem
+    property int seq: 0 // an answer for a page looked at before is not shown
     readonly property bool demo: editor.app.info.demo === true
     title: i18n("Encrypted share link")
-    function show() { url = ""; problem = ""; busy = false; open() }
+    function clear() { seq++; url = ""; problem = ""; busy = false }
+    function show() { clear(); open() }
+    function forget() { close(); clear() }
+    function create() {
+        const mine = ++seq
+        busy = true
+        problem = ""
+        Core.call("share", { id: editor.pageId, days: days }, (r, e) => {
+            if (mine !== seq)
+                return
+            busy = false
+            if (e) problem = e.message; else url = r.url
+        })
+    }
     Txt {
         width: parent.width
         color: Theme.ink
@@ -30,8 +44,7 @@ Sheet {
     Notice { visible: text !== ""; tone: "danger"; text: sheet.problem }
     Txt { visible: sheet.url !== ""; width: parent.width; text: sheet.url; wrapMode: Text.WrapAnywhere; size: 13 }
     Buttons {
-        PushBtn { visible: !sheet.demo && sheet.url === ""; kind: "primary"; enabled: !sheet.busy; text: sheet.busy ? i18n("Creating…") : i18n("Create link")
-            onClicked: { sheet.busy = true; sheet.problem = ""; Core.call("share", { id: sheet.editor.pageId, days: sheet.days }, (r, e) => { sheet.busy = false; if (e) sheet.problem = e.message; else sheet.url = r.url }) } }
+        PushBtn { visible: !sheet.demo && sheet.url === ""; kind: "primary"; enabled: !sheet.busy; text: sheet.busy ? i18n("Creating…") : i18n("Create link"); onClicked: sheet.create() }
         PushBtn { visible: sheet.url !== ""; kind: "primary"; glyph: "copy"; text: i18n("Copy link"); onClicked: { sheet.editor.copy(sheet.url, i18n("Link copied.")); sheet.close() } }
         PushBtn { text: i18n("Close"); onClicked: sheet.close() }
     }

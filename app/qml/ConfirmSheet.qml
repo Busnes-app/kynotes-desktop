@@ -15,6 +15,11 @@ Sheet {
         done = options.done
         open()
     }
+    function forget() {
+        close()
+        title = message = action = ""
+        done = null
+    }
     Txt { width: parent.width; text: sheet.message; color: Theme.ink; wrapMode: Text.WordWrap }
     Buttons {
         PushBtn { objectName: "confirmAction"; kind: sheet.danger ? "danger" : "primary"; text: sheet.action; onClicked: { sheet.close(); sheet.done() } }

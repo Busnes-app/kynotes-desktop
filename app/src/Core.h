@@ -29,6 +29,10 @@ public:
     // Calls a method. done(result, error) gets error = null or {message, code}.
     Q_INVOKABLE void call(const QString &method, const QJSValue &params = {}, const QJSValue &done = {});
 
+    // Drops what is left of an account: the answers still to come, the pictures and the clipboard.
+    Q_INVOKABLE void forget();
+    Q_INVOKABLE void copy(const QString &text);
+
     // Keeps a picture for image://picture/<id>, in memory only.
     Q_INVOKABLE bool putPicture(const QString &id, const QString &base64);
 
@@ -45,6 +49,7 @@ private:
     QByteArray m_buffer;
     QHash<qint64, QJSValue> m_waiting;
     qint64 m_next = 0;
+    QString m_copied; // what copy() put on the clipboard
     QQmlEngine *m_engine = nullptr;
     bool m_stopping = false;
 };

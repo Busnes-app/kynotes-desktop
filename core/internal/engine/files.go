@@ -92,8 +92,14 @@ func (e *Engine) settle(ctx context.Context, id string) (*book, *Item, error) {
 	if isLocal(i.ID) {
 		return nil, nil, errors.New("This page is not on the server yet. Try again once it has synced.")
 	}
-	b := *e.books[i.Container]
-	return &b, i, nil
+	return copies(e.books[i.Container], i)
+}
+
+// copies are what a request may read without the lock and change as it likes. The keys and the
+// raw JSON behind them are never written to, only replaced.
+func copies(b *book, i *Item) (*book, *Item, error) {
+	bb, ii := *b, *i
+	return &bb, &ii, nil
 }
 
 var errDemo = errors.New("The demo works without a server, so this is not available in it.")
@@ -146,11 +152,11 @@ func (e *Engine) lookup(page string) (*book, *Item, error) {
 	if i == nil {
 		return nil, nil, ErrGone
 	}
-	b := *e.books[i.Container]
+	b := e.books[i.Container]
 	if b.ring == nil && !isLocal(i.ID) {
 		return nil, nil, errOffline
 	}
-	return &b, i, nil
+	return copies(b, i)
 }
 
 // ReadFile downloads and opens an attachment.
@@ -274,15 +280,17 @@ func (e *Engine) Share(ctx context.Context, page string, days int) (url string, 
 	e.mu.Lock()
 	e.commit(e.real(page))
 	i := e.item(page)
-	e.mu.Unlock()
 	if i == nil {
+		e.mu.Unlock()
 		return "", ErrGone
 	}
-	body, text := doc.ForShare(i.Body)
+	title, body := i.Title, i.Body
+	e.mu.Unlock()
+	body, text := doc.ForShare(body)
 	if !text {
 		return "", errors.New("There is no text on this page to share. Links carry text, not ink.")
 	}
-	plain, err := encode(map[string]string{"title": i.Title, "body": body})
+	plain, err := encode(map[string]string{"title": title, "body": body})
 	if err != nil {
 		return "", err
 	}

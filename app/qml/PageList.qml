@@ -102,6 +102,11 @@ Rectangle {
         AppMenuItem { text: i18n("Move to section…"); glyph: "folder"; onTriggered: root.movePage(menu.row.id) }
         AppMenuItem { text: i18n("Delete page"); glyph: "trash"; danger: true; onTriggered: root.deletePage(menu.row.id, menu.row.title) }
     }
+    function forget() {
+        menu.close()
+        menu.row = {}
+        collapsed = {}
+    }
     function movePage(id) {
         app.picker.ask({ title: i18n("Move page to"), selected: app.section,
             options: app.folders.filter(f => f.type !== "group").map(f => ({ id: f.id, title: f.title, depth: f.depth, dot: Theme.section(f.color) })),

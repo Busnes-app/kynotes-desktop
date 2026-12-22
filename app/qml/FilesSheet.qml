@@ -8,23 +8,41 @@ Sheet {
     property var files: []
     property string busy
     property string problem
+    property int seq: 0 // an answer for a page looked at before is not shown
     readonly property bool demo: editor.app.info.demo === true
     title: i18n("Attachments")
-    function show() {
+    function clear() {
+        seq++
         files = []
         problem = ""
         busy = ""
+    }
+    function forget() {
+        close()
+        clear()
+        fileMenu.close()
+        fileMenu.file = { type: "", name: "" }
+        opener.close()
+        saver.close()
+        saver.what = ""
+        saver.selectedFile = ""
+    }
+    function show() {
+        clear()
         open()
         if (!demo) reload()
     }
-    function reload() {
-        busy = i18n("Loading…")
-        Core.call("files", { id: editor.pageId }, (r, e) => { busy = ""; if (e) problem = e.message; else files = r })
-    }
+    function reload() { run(i18n("Loading…"), "files", { id: editor.pageId }, r => files = r) }
     function run(text, method, params, done) {
+        const mine = ++seq
         busy = text
         problem = ""
-        Core.call(method, params, (r, e) => { busy = ""; if (e) problem = e.message; else done(r) })
+        Core.call(method, params, (r, e) => {
+            if (mine !== seq)
+                return
+            busy = ""
+            if (e) problem = e.message; else done(r)
+        })
     }
     function path(url) { return decodeURIComponent(url.toString().replace(/^file:\/\//, "")) }
     function size(n) { return n < 1024 ? i18n("%1 bytes", n) : n < 1048576 ? i18n("%1 KB", Math.round(n / 1024)) : i18n("%1 MB", (n / 1048576).toFixed(1)) }

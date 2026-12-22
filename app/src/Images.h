@@ -18,4 +18,5 @@ public:
     QImage requestImage(const QString &id, QSize *size, const QSize &requested) override;
     // Decodes a bitmap format. False for anything else, SVG included.
     static bool put(const QString &id, const QByteArray &data);
+    static void clear();
 };

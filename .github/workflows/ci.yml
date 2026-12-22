@@ -3,8 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
-  pull_request:
-    branches: [main]
+  pull_request: # whatever its base: a stack of pull requests is checked at every step
   merge_group:
   workflow_dispatch:
 
@@ -37,7 +36,7 @@ jobs:
         working-directory: core
         run: |
           go test -race ./...
-          go test -race -tags kynotes_loopback ./internal/engine
+          go test -race -tags kynotes_loopback ./internal/engine ./cmd/...
       - name: Flatpak sources match go.mod
         run: python3 scripts/go-flatpak-sources.py --check
       - name: Fetch the server
