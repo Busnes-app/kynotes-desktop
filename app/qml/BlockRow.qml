@@ -125,6 +125,17 @@ Item {
                 const now = styles.raw()
                 if (now === sent)
                     return
+                if (root.editor.waiting) { // blocks are moving: keep the letters for the place they go to
+                    const more = Math.max(0, now.length - sent.length)
+                    let at = 0
+                    while (at < sent.length && now[at] === sent[at]) at++
+                    root.editor.typed += now.slice(at, at + more)
+                    loading = true
+                    text = sent
+                    cursorPosition = at
+                    loading = false
+                    return
+                }
                 // On-screen keyboards send Enter as text.
                 if (!root.code && now.length === sent.length + 1 && now.split("\n").length === sent.split("\n").length + 1) {
                     let at = 0

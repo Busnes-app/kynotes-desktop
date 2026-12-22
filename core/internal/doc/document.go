@@ -395,7 +395,8 @@ func sibling(path string, delta int) string {
 
 func parent(path string) string { return path[:strings.LastIndexByte(path, '.')] }
 
-// Focus is where the caret goes after an edit.
+// Focus is where the caret goes after an edit that moves blocks. An empty Path leaves it alone:
+// the window is ahead of the core while someone types.
 type Focus struct {
 	Path   string `json:"path"`
 	Offset int    `json:"offset"`
@@ -558,7 +559,7 @@ func (d *Document) apply(e Edit) (Focus, error) {
 	default:
 		return Focus{}, errors.New("unknown edit")
 	}
-	return here, nil
+	return Focus{}, nil
 }
 
 func safeHref(s string) bool {

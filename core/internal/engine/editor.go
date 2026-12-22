@@ -95,7 +95,9 @@ func (e *Engine) EditPage(id string, op doc.Edit) (Page, error) {
 	}
 	e.touch(i.ID, ed)
 	p := e.page(ed, i)
-	p.Focus = &focus
+	if focus.Path != "" {
+		p.Focus = &focus
+	}
 	return p, nil
 }
 

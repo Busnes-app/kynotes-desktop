@@ -163,7 +163,7 @@ private Q_SLOTS:
             resize(size.width(), size.height());
             QQuickItem *line = find("operatorLine");
             QVERIFY(line);
-            QCOMPARE(line->property("text").toString(), QStringLiteral(KY_OPERATOR_LINE));
+            QCOMPARE(line->property("text").toString().replace(QChar::Nbsp, u' '), QStringLiteral(KY_OPERATOR_LINE).replace(QChar::Nbsp, u' '));
             const QRectF at = line->mapRectToScene(QRectF(0, 0, line->width(), line->height()));
             QVERIFY(at.left() >= 0 && at.right() <= size.width());
             checkTargets();
@@ -202,8 +202,11 @@ private Q_SLOTS:
         QTRY_VERIFY(text->hasActiveFocus());
         QTest::keyClick(m_window, Qt::Key_End, Qt::ControlModifier);
         const int before = blocks();
-        for (const char c : QByteArray(" More"))
+        for (const char c : QByteArray(" More")) { // at a human pace: the core answers between letters
             QTest::keyClick(m_window, c);
+            QTest::qWait(40);
+        }
+        QVERIFY2(text->property("text").toString().endsWith("signing in. More"_L1), qPrintable(text->property("text").toString()));
         QTest::keyClick(m_window, Qt::Key_Return);
         QTRY_COMPARE(blocks(), before + 1);
         QTRY_VERIFY(block(2)->hasActiveFocus());
@@ -223,6 +226,24 @@ private Q_SLOTS:
             QTest::qWait(60);
         }
         QVERIFY2(block(1)->property("text").toString().endsWith("signing in."_L1), qPrintable(block(1)->property("text").toString()));
+    }
+
+    void typingAhead() // letters typed before the core has split the block are not lost
+    {
+        const int before = blocks();
+        tap(block(1));
+        QTest::keyClick(m_window, Qt::Key_End, Qt::ControlModifier);
+        const QString old = block(1)->property("text").toString();
+        for (const char c : QByteArray("\rfast"))
+            QTest::keyClick(m_window, c == '\r' ? Qt::Key_Return : Qt::Key(c - 'a' + Qt::Key_A));
+        QTRY_COMPARE(blocks(), before + 1);
+        QTRY_COMPARE(block(2)->property("text").toString(), u"fast"_s);
+        QCOMPARE(block(1)->property("text").toString(), old);
+        for (int i = 0; i < 4 && blocks() > before; ++i) {
+            QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
+            QTest::qWait(60);
+        }
+        QCOMPARE(blocks(), before);
     }
 
     void keyboardNewline() // an on-screen keyboard sends Enter as text

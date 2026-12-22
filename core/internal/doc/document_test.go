@@ -238,6 +238,21 @@ func TestStructureEdits(t *testing.T) {
 	}
 }
 
+func TestEditsInPlaceLeaveTheCaretAlone(t *testing.T) {
+	d := Open(blocks(`{"type":"checkListItem","content":"one"}`))
+	for _, e := range []Edit{
+		{Op: "text", Path: "0.0", Text: "two"},
+		{Op: "style", Path: "0.0", End: 2, Style: "bold", On: true},
+		{Op: "link", Path: "0.0", End: 2, Href: "https://krotri.com"},
+		{Op: "check", Path: "0.0", On: true},
+		{Op: "type", Path: "0.0", Type: "quote"},
+	} {
+		if f, err := d.Apply(e); err != nil || f != (Focus{}) {
+			t.Fatal(e.Op, f, err)
+		}
+	}
+}
+
 func TestDrawingOnATextPageMatchesTheWebConversion(t *testing.T) {
 	d := Open(`{"format":"kynotes.blocknote.v1","document":[{"type":"paragraph","content":"x"}],"extra":1}`)
 	if _, err := d.Apply(Edit{Op: "stroke", Stroke: &Stroke{ID: "s1", Tool: "highlighter", Color: "yellow", Size: 20, Points: []float64{0, 0, 1, 10.123, -4, 2}}}); err != nil {

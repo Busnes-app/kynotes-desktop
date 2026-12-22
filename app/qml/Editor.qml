@@ -11,7 +11,8 @@ Rectangle {
     property Item current: null // the BlockRow last worked in
     property bool drawing: false
     property int seq: 0 // only the answer to the newest question is shown
-    property bool waiting: false
+    property bool waiting: false // for the answer to structure()
+    property string typed // meanwhile
     readonly property bool canWrite: page !== null && page.canWrite
     readonly property bool formatting: canWrite && !drawing
     color: Theme.panel
@@ -29,6 +30,8 @@ Rectangle {
     }
     function load(id, naming) {
         const fresh = id !== pageId
+        if (!fresh && waiting)
+            return // the answer on its way shows the same page
         if (fresh) {
             saveTitle()
             current = null
@@ -48,8 +51,10 @@ Rectangle {
     function ask(method, params, done) {
         const mine = ++seq
         Core.call(method, params, (p, error) => {
-            waiting = false
+            if (mine === seq)
+                waiting = false
             if (error) {
+                typed = ""
                 if (error.code === "gone" && method === "openPage")
                     app.closePage()
                 else
@@ -71,12 +76,19 @@ Rectangle {
             title.text = p.title
         blockModel.replace(canvas.blocks)
         if (p.focus && p.focus.path)
-            Qt.callLater(focusBlock, p.focus.path, p.focus.offset)
+            focusBlock(p.focus.path, p.focus.offset)
+        if (typed !== "") {
+            const letters = typed
+            typed = ""
+            if (current)
+                current.input.insert(current.input.cursorPosition, letters)
+        }
     }
     function focusBlock(path, offset) {
         const row = blockModel.find(path)
         if (row < 0)
             return
+        list.forceLayout()
         list.positionViewAtIndex(row, ListView.Contain)
         const item = list.itemAtIndex(row)
         if (item)
