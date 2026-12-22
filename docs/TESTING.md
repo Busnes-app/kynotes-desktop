@@ -25,6 +25,9 @@ all of it at the end. Without the variable the test is skipped.
 cd core && KYNOTES_SERVER_BIN=/tmp/kynotes-server go test -count=1 -v -tags kynotes_loopback ./internal/realserver
 ```
 
+Set `KYNOTES_WINDOW_TEST` to the `bin/window_test` of a build with `-DKYNOTES_LOOPBACK=ON` to have the
+window sign in to the same server and write a page as well.
+
 To use the window with such a server, build it with `-DKYNOTES_LOOPBACK=ON` and sign in to
 `http://127.0.0.1:<port>`. CMake refuses that option for the krotri brand.
 

@@ -209,7 +209,6 @@ func esc(s string) string { return url.PathEscape(s) }
 // User is the signed-in account.
 type User struct {
 	ID          string `json:"id"`
-	Username    string `json:"username"`
 	Role        string `json:"role"`
 	AccountKind string `json:"accountKind"`
 }

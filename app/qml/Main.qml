@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls.Basic as C
 import org.kde.kirigami as Kirigami
 import com.kysecurity.notes
 
@@ -234,7 +235,9 @@ Kirigami.AbstractApplicationWindow {
     }
     Shortcut { sequences: [StandardKey.Find]; enabled: win.inside; onActivated: win.view = "search" }
     Shortcut { sequences: [StandardKey.New]; enabled: win.inside && win.view === "notes" && win.book !== null && win.book.canWrite; onActivated: win.newPage() }
-    Shortcut { sequences: ["Escape", StandardKey.Back]; enabled: win.view !== "notes" || !win.wide; onActivated: win.back() }
+    // An open dialog or menu takes Escape and Back itself.
+    readonly property bool covered: C.Overlay.overlay !== null && C.Overlay.overlay.visible
+    Shortcut { sequences: ["Escape", StandardKey.Back]; enabled: !win.covered && (win.view !== "notes" || !win.wide); onActivated: win.back() }
 
     NameSheet { id: names }
     ConfirmSheet { id: confirm }

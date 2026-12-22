@@ -76,9 +76,9 @@ Flickable {
                 spacing: 14
                 visible: !root.hosted
                 Field { id: server; objectName: "serverField"; width: parent.width; label: i18n("Server address"); placeholder: "https://notes.example.com"; input.inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoAutoUppercase; onAccepted: user.input.forceActiveFocus() }
-                Field { id: user; width: parent.width; label: i18n("Email or username"); input.inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText; onAccepted: password.input.forceActiveFocus() }
-                Field { id: password; width: parent.width; label: i18n("Password"); secret: true; onAccepted: root.signIn() }
-                Notice { visible: text !== ""; tone: "danger"; text: root.problem }
+                Field { id: user; objectName: "userField"; width: parent.width; label: i18n("Email or username"); input.inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText; onAccepted: password.input.forceActiveFocus() }
+                Field { id: password; objectName: "passwordField"; width: parent.width; label: i18n("Password"); secret: true; onAccepted: root.signIn() }
+                Notice { objectName: "signInProblem"; visible: text !== ""; tone: "danger"; text: root.problem }
                 PushBtn {
                     width: parent.width
                     kind: "primary"

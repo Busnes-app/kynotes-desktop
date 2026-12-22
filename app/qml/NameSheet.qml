@@ -42,6 +42,7 @@ Sheet {
     }
     Field {
         id: field
+        objectName: "nameField"
         width: parent.width
         label: sheet.label
         secret: sheet.secret

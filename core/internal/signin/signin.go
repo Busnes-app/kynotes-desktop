@@ -118,7 +118,8 @@ func refused(ctx context.Context, c *api.Client, err error) error {
 // identity opens the account's encryption key, or makes one on the account's first sign-in.
 // It never replaces a key it cannot open.
 func (p Password) identity(ctx context.Context, c *api.Client, params api.LoginParams, secret string, in api.Login) (engine.Account, error) {
-	account := engine.Account{Origin: c.Origin, UserID: in.User.ID, Username: in.User.Username}
+	// The server does not send the name back; it is asked for the login salt with it later.
+	account := engine.Account{Origin: c.Origin, UserID: in.User.ID, Username: p.Username}
 	if !keyprotocol.ValidID("usr", in.User.ID) {
 		return account, errors.New("the server's answer could not be read")
 	}

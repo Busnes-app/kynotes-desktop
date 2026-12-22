@@ -46,7 +46,7 @@ class WindowTest : public QObject
     QQuickItem *find(const char *name)
     {
         QQuickItem *found = nullptr;
-        (void)QTest::qWaitFor([&] { return (found = search(m_window->contentItem()->parentItem() ? m_window->contentItem()->parentItem() : m_window->contentItem(), QString::fromLatin1(name))) != nullptr; }, 5000);
+        (void)QTest::qWaitFor([&] { return (found = search(m_window->contentItem(), QString::fromLatin1(name))) != nullptr; }, 5000);
         if (!found)
             qWarning() << "not on screen:" << name;
         return found;
@@ -441,6 +441,58 @@ private Q_SLOTS:
         }
     }
 
+    // Every dialog fits a phone, with its buttons in reach.
+    void sheets()
+    {
+        resize(360, 720);
+        back(u"nav"_s);
+        const auto close = [&] { QTest::keyClick(m_window, Qt::Key_Escape); QTest::qWait(300); };
+        const auto look = [&](const char *name) {
+            QTest::qWait(300);
+            checkTargets();
+            for (const char *mode : {"light", "dark"}) {
+                m_theme->setProperty("mode", QString::fromLatin1(mode));
+                shot(u"phone-%1-%2"_s.arg(QLatin1String(name), QLatin1String(mode)));
+            }
+        };
+        QVERIFY(tap("newSection"));
+        QVERIFY(find("nameField"));
+        look("new-section");
+        close();
+        QCOMPARE(prop("pane").toString(), u"nav"_s);
+        QVERIFY(tap("folder-Getting started"));
+        QVERIFY(open(u"Welcome to %1"_s.arg(QStringLiteral(KY_NAME))));
+        QVERIFY(tap("pageMenu"));
+        tap(row(u"Share link"_s));
+        look("share");
+        close();
+        QCOMPARE(prop("pane").toString(), u"editor"_s); // Escape closed the dialog, not the page
+        QVERIFY(tap("pageMenu"));
+        tap(row(u"Move to section…"_s));
+        look("move");
+        close();
+        QVERIFY(tap("pageMenu"));
+        tap(row(u"Delete page"_s));
+        look("delete");
+        close();
+        tap(block(1));
+        QTest::qWait(500);
+        QVERIFY(tap("blockType"));
+        look("block-type");
+        tap(row(u"Heading 2"_s));
+        QTRY_COMPARE(block(1)->parentItem()->parentItem()->property("b_type").toString(), u"heading"_s);
+        QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
+        QTRY_COMPARE(block(1)->parentItem()->parentItem()->property("b_type").toString(), u"paragraph"_s);
+        tap(block(1));
+        QTest::keyClick(m_window, Qt::Key_K, Qt::ControlModifier);
+        look("link");
+        close();
+        QVERIFY(tap("blockMenu"));
+        look("block-menu");
+        close();
+        back(u"nav"_s);
+    }
+
     void leaveDemo()
     {
         resize(1280, 800);
@@ -450,6 +502,55 @@ private Q_SLOTS:
         QVERIFY(find("tryDemo"));
         // Nothing of the demo was written.
         QVERIFY(QDir(m_data.path()).entryList(QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty());
+    }
+
+    // Against a server started by core/internal/realserver, which sets KYNOTES_WINDOW_LOGIN.
+    void realServer()
+    {
+        const QStringList login = qEnvironmentVariable("KYNOTES_WINDOW_LOGIN").split(u'|');
+        if (login.size() != 3)
+            QSKIP("KYNOTES_WINDOW_LOGIN is not set");
+        const auto type = [&](const QString &text) { for (const QChar c : text) QTest::keyClick(m_window, c.toLatin1()); };
+        const char *fields[] = {"serverField", "userField", "passwordField"};
+        resize(1280, 800);
+        for (int i = 0; i < 3; ++i) {
+            QVERIFY(tap(fields[i]));
+            type(login[i]);
+        }
+        QTest::keyClick(m_window, Qt::Key_Return);
+        (void)QTest::qWaitFor([&] { return prop("inside").toBool() || search(m_window->contentItem(), u"signInProblem"_s); }, 20000);
+        QQuickItem *problem = search(m_window->contentItem(), u"signInProblem"_s);
+        QVERIFY2(prop("inside").toBool(), qPrintable(problem ? problem->property("text").toString() : u"no answer"_s));
+        QCOMPARE(find("accountLine")->property("text").toString(), login[1]);
+
+        QVERIFY(QMetaObject::invokeMethod(m_window, "newNotebook", Q_ARG(QVariant, {}), Q_ARG(QVariant, {})));
+        QVERIFY(find("nameField"));
+        type(u"From the window"_s);
+        QTest::keyClick(m_window, Qt::Key_Return);
+        // The server asks for the password again before it makes a key.
+        QTRY_VERIFY_WITH_TIMEOUT(!prop("notebook").toString().isEmpty() || (search(m_window->contentItem(), u"nameField"_s) && find("nameField")->property("secret").toBool()), 20000);
+        if (prop("notebook").toString().isEmpty()) {
+            type(login[2]);
+            QTest::keyClick(m_window, Qt::Key_Return);
+            QTRY_VERIFY_WITH_TIMEOUT(!prop("notebook").toString().isEmpty(), 20000);
+        }
+        QTRY_COMPARE(prop("folders").toList().size(), 1); // Quick Notes
+        QTest::qWait(400); // the dialog fades out
+        QVERIFY(tap("newPage"));
+        QTRY_VERIFY2(find("pageTitle")->hasActiveFocus(), qPrintable(QDebug::toString(m_window->activeFocusItem())));
+        type(u"Typed"_s);
+        QTest::keyClick(m_window, Qt::Key_Return);
+        QTRY_VERIFY(block(0)->hasActiveFocus());
+        type(u"written in the window"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(find("syncLine")->property("text").toString(), u"Up to date"_s, 20000);
+        QTest::qWait(3000);
+        QCOMPARE(find("syncLine")->property("text").toString(), u"Up to date"_s);
+        QCOMPARE(block(0)->property("text").toString(), u"written in the window"_s);
+        shot(u"desktop-signed-in"_s);
+        m_window->setProperty("view", u"settings"_s);
+        QVERIFY(find("settingsScroll"));
+        shot(u"desktop-signed-in-settings"_s);
+        QVERIFY(QDir(m_data.path()).entryList(QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty()); // no Secret Service, no files
     }
 
     void cleanupTestCase()

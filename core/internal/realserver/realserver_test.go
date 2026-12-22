@@ -47,7 +47,7 @@ func (s *server) start() {
 	cmd.Dir = s.dir
 	cmd.Env = append(cleanEnv(),
 		"KYNOTES_SERVER_BIND="+s.addr, "KYNOTES_DATA_DIR="+filepath.Join(s.dir, "data"),
-		"KYNOTES_SERVER_DEV_INSECURE_COOKIES=true", "PUSH_RELAY_URL=", "APNS_RELAY_URL=",
+		"KYNOTES_SERVER_DEV_INSECURE_COOKIES=true", "KYNOTES_RATELIMIT_LOGIN_PER_MINUTE=1000", "PUSH_RELAY_URL=", "APNS_RELAY_URL=",
 		"BOOTSTRAP_ADMIN_USER=root", "BOOTSTRAP_ADMIN_PASS=disposable admin password 1",
 		"BOOTSTRAP_EVERYDAY_USER="+user, "BOOTSTRAP_EVERYDAY_PASS="+firstPassword)
 	log, err := os.OpenFile(filepath.Join(s.dir, "server.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
@@ -235,10 +235,10 @@ func (d *device) signIn(origin string) {
 	d.call("signIn", args{"origin": origin, "username": user, "password": password}, nil)
 	var s struct {
 		SignedIn, Persistent bool
-		Problem              string
+		Problem, Username    string
 	}
 	d.call("state", nil, &s)
-	if !s.SignedIn || s.Persistent || s.Problem == "" {
+	if !s.SignedIn || s.Username != user || s.Persistent || s.Problem == "" {
 		d.t.Fatalf("%s: without a Secret Service the session is only in memory, and the app says so: %+v", d.name, s)
 	}
 }
@@ -318,6 +318,21 @@ func TestAgainstTheRealServer(t *testing.T) {
 	a.signIn(origin) // makes the account's keys
 	b.signIn(origin) // opens them
 
+	// The window signs in, makes a notebook and writes a page; A reads it.
+	if window := os.Getenv("KYNOTES_WINDOW_TEST"); window != "" {
+		cmd := exec.Command(window, "realServer")
+		cmd.Env = append(cleanEnv(), "KYNOTES_WINDOW_LOGIN="+strings.Join([]string{origin, user, password}, "|"),
+			"KYNOTES_SCREENS="+os.Getenv("KYNOTES_SCREENS"), "QT_QPA_PLATFORM=offscreen", "QT_QUICK_BACKEND=software", "QT_FORCE_STDERR_LOGGING=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		a.until("the page from the window", func() bool {
+			a.try("sync", nil, nil)
+			return len(a.list("search", args{"query": "written in the window"})) == 1
+		})
+		a.call("deleteNotebook", args{"notebook": a.list("notebooks", nil)[0].ID}, nil)
+	}
+
 	// A notebook; the server may ask for the password again.
 	var book row
 	if f := a.try("createNotebook", args{"name": "Garden"}, &book); f != nil {
@@ -326,6 +341,14 @@ func TestAgainstTheRealServer(t *testing.T) {
 		}
 		a.call("createNotebook", args{"name": "Garden", "password": password}, &book)
 	}
+	// The password again, as the window sends it once the server's time for it has run out.
+	if f := a.try("createNotebook", args{"name": "Second", "password": "wrong password"}, nil); f == nil {
+		t.Fatal("a wrong password made a notebook")
+	}
+	var second row
+	a.call("createNotebook", args{"name": "Second", "password": password}, &second)
+	a.call("deleteNotebook", args{"notebook": second.ID}, nil)
+
 	var section, page row
 	a.call("createSection", args{"notebook": book.ID, "name": "Plans", "color": "green"}, &section)
 	a.call("createPage", args{"notebook": book.ID, "section": section.ID, "name": "Beds"}, &page)

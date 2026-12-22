@@ -13,6 +13,7 @@ Rectangle {
     property int seq: 0 // only the answer to the newest question is shown
     property bool waiting: false // for the answer to structure()
     property string typed // meanwhile
+    property bool naming: false // put the cursor in the title once the page is here
     readonly property bool canWrite: page !== null && page.canWrite
     readonly property bool formatting: canWrite && !drawing
     color: Theme.panel
@@ -28,7 +29,7 @@ Rectangle {
         drawing = false
         blockModel.replace([])
     }
-    function load(id, naming) {
+    function load(id, toName) {
         const fresh = id !== pageId
         if (!fresh && waiting)
             return // the answer on its way shows the same page
@@ -37,18 +38,21 @@ Rectangle {
             current = null
             page = null // read-only until the new page is here
             pageId = id
+            naming = toName === true
         }
-        ask("openPage", { id: id }, p => {
-            if (fresh) {
-                root.forceActiveFocus() // not a cursor left from the page before
-                drawing = p.view.strokes.length > 0
-                list.contentY = list.originY
-            }
-            if (naming)
-                title.forceActiveFocus()
-        })
+        ask("openPage", { id: id })
     }
-    function ask(method, params, done) {
+    // The first look at a page just opened, whichever question brought it.
+    function arrived() {
+        drawing = page.view.strokes.length > 0
+        list.contentY = list.originY
+        if (naming)
+            title.forceActiveFocus()
+        else
+            root.forceActiveFocus() // not a cursor left from the page before
+        naming = false
+    }
+    function ask(method, params) {
         const mine = ++seq
         Core.call(method, params, (p, error) => {
             if (mine === seq)
@@ -65,8 +69,10 @@ Rectangle {
             }
             if (mine !== seq)
                 return
+            const first = page === null
             show(p)
-            if (done) done(p)
+            if (first)
+                arrived()
         })
     }
     function show(p) {
@@ -228,6 +234,8 @@ Rectangle {
         visible: root.pageId !== "" && !root.drawing
         clip: true
         cacheBuffer: 2000
+        currentIndex: -1 // a current row would take the focus from the title
+        keyNavigationEnabled: false
         boundsBehavior: Flickable.StopAtBounds
         // The keyboard shortens the list; keep what is being typed above it.
         onHeightChanged: if (root.current && root.current.input.activeFocus) root.follow(root.current)
