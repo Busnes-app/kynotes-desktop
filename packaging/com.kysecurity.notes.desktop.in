@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=@KY_NAME@
+GenericName=Notes
+Comment=End-to-end encrypted notebooks
+Exec=kynotes
+Icon=com.kysecurity.notes
+Categories=Office;
+Keywords=notes;notebook;encrypted;ink;
+Terminal=false
+StartupNotify=true
+StartupWMClass=com.kysecurity.notes
+DBusActivatable=false
+X-Purism-FormFactor=Workstation;Mobile;
