@@ -34,7 +34,9 @@ jobs:
           go vet -tags kynotes_loopback ./...
       - name: Test
         working-directory: core
-        run: go test -race ./...
+        run: |
+          go test -race ./...
+          go test -race -tags kynotes_loopback ./internal/engine ./cmd/...
       - name: Fetch the server
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,3 +45,8 @@ jobs:
           persist-credentials: false
       - name: Protocol copies match the server
         run: scripts/check-protocol.sh "$PWD/server" HEAD
+      - name: Test against the real server
+        # Both brands: ky over plain HTTP, krotri as released over HTTPS.
+        run: |
+          (cd server && CGO_ENABLED=0 go build -o "$RUNNER_TEMP/kynotes-server" ./cmd/kynotes-server)
+          cd core && KYNOTES_SERVER_BIN="$RUNNER_TEMP/kynotes-server" go test -count=1 -v -tags kynotes_loopback ./internal/realserver
