@@ -1,0 +1,43 @@
+app-id: com.kysecurity.notes
+runtime: org.kde.Platform
+runtime-version: "6.11"
+sdk: org.kde.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.golang
+command: kynotes
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc # X11 shared memory
+  - --device=dri
+  - --share=network
+  # One window per user; a second launch raises the first.
+  - --own-name=com.kysecurity.notes
+  # The session and the key of the notes on disk live in the Secret Service.
+  - --talk-name=org.freedesktop.secrets
+  # No file access: attachments go through the file chooser portal.
+modules:
+  - name: kynotes
+    buildsystem: cmake-ninja
+    builddir: true
+    # The Go, window and metadata tests, offline and without a display.
+    run-tests: true
+    build-options:
+      append-path: /usr/lib/sdk/golang/bin
+      env:
+        GOMODCACHE: /run/build/kynotes/.go-mod-cache
+        GOCACHE: /run/build/kynotes/.go-cache
+        GOFLAGS: -modcacherw # so that flatpak-builder can remove it
+        GOPROXY: "off"
+        GOTOOLCHAIN: local
+        GOSUMDB: "off" # go.sum and the pinned SHA-256 verify the sources
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=RelWithDebInfo
+      - -DKY_BRAND=ky # scripts/flatpak.sh sets the brand
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - .git
+          - .claude
+      - go-sources.json

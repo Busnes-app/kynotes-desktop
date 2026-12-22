@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  core:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+      - name: Format and vet
+        working-directory: core
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go vet -tags kynotes_loopback ./...
+      - name: Test
+        working-directory: core
+        run: |
+          go test -race ./...
+          go test -race -tags kynotes_loopback ./internal/engine
+      - name: Flatpak sources match go.mod
+        run: python3 scripts/go-flatpak-sources.py --check
+      - name: Fetch the server
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Busnes-app/KyNotes-server
+          path: server
+          persist-credentials: false
+      - name: Protocol copies match the server
+        run: scripts/check-protocol.sh "$PWD/server" HEAD
+      - name: Test against the real server
+        run: |
+          (cd server && CGO_ENABLED=0 go build -o "$RUNNER_TEMP/kynotes-server" ./cmd/kynotes-server)
+          cd core && KYNOTES_SERVER_BIN="$RUNNER_TEMP/kynotes-server" go test -count=1 -v -tags kynotes_loopback ./internal/realserver
+
+  # Builds the window in the KDE SDK and runs every ctest there (run-tests in the manifest).
+  flatpak:
+    needs: core
+    strategy:
+      fail-fast: false
+      matrix:
+        brand: [ky, krotri]
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Flatpak and the SDK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder elfutils
+          flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          for attempt in 1 2 3; do
+            flatpak install --user -y --noninteractive flathub org.kde.Platform//6.11 org.kde.Sdk//6.11 org.freedesktop.Sdk.Extension.golang//25.08 && break
+            test "$attempt" -lt 3
+            sleep 20
+          done
+      - name: Build, test and bundle
+        run: dbus-run-session scripts/flatpak.sh "${{ matrix.brand }}" "${{ matrix.brand }}-notes-$(uname -m).flatpak"

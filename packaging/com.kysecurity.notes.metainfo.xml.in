@@ -22,7 +22,6 @@
   <url type="homepage">@KY_HOMEPAGE@</url>
   <categories>
     <category>Office</category>
-    <category>Utility</category>
   </categories>
   <requires>
     <display_length compare="ge">360</display_length>
