@@ -67,7 +67,7 @@ Rectangle {
                     visible: root.app.status.expired === true
                     tone: "danger"
                     text: i18n("Your session ended. Sign in again to keep syncing. Unsent changes are kept.")
-                    PushBtn { text: i18n("Sign in again"); onClicked: root.app.names.ask({ title: i18n("Sign in again"), hint: root.app.info.username, label: i18n("Password"), action: i18n("Sign in"), secret: true,
+                    PushBtn { text: i18n("Sign in again"); onClicked: root.app.names.ask({ title: i18n("Sign in again"), hint: i18n("%1 on %2", root.app.info.username, root.app.server), label: i18n("Password"), action: i18n("Sign in"), secret: true,
                         done: typed => root.app.ask("signIn", { origin: root.app.info.origin, username: root.app.info.username, password: typed }, () => root.app.refreshState(() => root.app.refresh())) }) }
                 }
                 Notice { visible: (root.app.status.problem || "") !== ""; tone: "warning"; text: root.app.status.problem || "" }

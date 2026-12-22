@@ -12,6 +12,7 @@ Column {
     property bool secret: false
     signal accepted
     spacing: 6
+    opacity: enabled ? 1 : 0.45
     Txt {
         text: root.label
         size: 13

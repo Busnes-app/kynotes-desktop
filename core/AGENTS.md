@@ -9,7 +9,7 @@ order.
 | `keyprotocol`, `teamkeys`, `notecrypto` | copies of the server's code, see `docs/PROTOCOL.md` |
 | `doc` | a page body: view, edits, text; keeps what it does not know |
 | `api` | HTTPS client, TLS floor, no redirects |
-| `signin` | the `Method` port: `Password` and `Hosted` |
+| `signin` | the `Method` port: `Password` and `Hosted`; `SelfHosted` checks a typed address |
 | `account` | Secret Service items and which notes folder belongs to whom |
 | `store` | sealed records on disk |
 | `engine` | sync, outbox, conflicts, trust, files, share links, demo |

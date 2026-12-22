@@ -169,12 +169,53 @@ private Q_SLOTS:
             checkTargets();
         }
 #ifdef KY_KROTRI
-        // No server address in this build, and the button says that hosted sign-in is not there yet.
+        // Krotri Account comes first, and its button says that it is not there yet. The address form
+        // is the second choice, and does not take a Krotri address or a password for one.
         resize(360, 720);
         QVERIFY(!search(m_window->contentItem(), u"serverField"_s));
         QQuickItem *button = find("hostedSignIn");
         QVERIFY(button && !button->isEnabled());
         QVERIFY(button->property("text").toString().contains("not available yet"_L1));
+        QVERIFY(tap("useSelfHosted"));
+        QTRY_VERIFY(find("serverField")->property("input").value<QQuickItem *>()->hasActiveFocus());
+        QVERIFY(!search(m_window->contentItem(), u"hostedSignIn"_s));
+        QCOMPARE(m_theme->property("appName").toString(), u"Krotri Notes"_s);
+        QQuickItem *server = find("serverField"), *user = find("userField"), *password = find("passwordField");
+        user->setProperty("text", u"ada"_s);
+        password->setProperty("text", u"typed too early"_s);
+        server->setProperty("text", u"https://Notes.Krotri.App.:443/"_s);
+        QVERIFY(find("krotriAddress"));
+        QTRY_VERIFY(password->property("text").toString().isEmpty());
+        QVERIFY(!password->isEnabled() && !user->isEnabled() && !find("signInButton")->isEnabled());
+        for (const QSize size : {QSize(1280, 800), QSize(360, 720), QSize(720, 360)}) {
+            resize(size.width(), size.height());
+            checkTargets();
+        }
+        resize(360, 720);
+        for (const char *mode : {"light", "dark"}) {
+            m_theme->setProperty("mode", QString::fromLatin1(mode));
+            shot(u"phone-selfhosted-refused-%1"_s.arg(QLatin1String(mode)));
+        }
+        server->setProperty("text", u"krotri.app.example.com"_s);
+        QTRY_VERIFY(password->isEnabled());
+        QVERIFY(!search(m_window->contentItem(), u"krotriAddress"_s));
+        password->setProperty("text", u"made up"_s);
+        QVERIFY(find("signInButton")->isEnabled());
+        // This build has no plain HTTP, not even to this machine.
+        server->setProperty("text", u"http://127.0.0.1:9"_s);
+        QTest::qWait(50);
+        QVERIFY(tap("signInButton"));
+        QVERIFY(find("signInProblem"));
+        QVERIFY(find("signInProblem")->property("text").toString().contains("https"_L1));
+        QTest::keyClick(m_window, Qt::Key_Escape);
+        QVERIFY(find("hostedSignIn"));
+        // The start page opens at its top, whatever the form had scrolled to.
+        resize(720, 360);
+        QVERIFY(find("appIcon")->mapToScene(QPointF()).y() >= 0);
+        QVERIFY(password->property("text").toString().isEmpty());
+        server->setProperty("text", QString());
+        user->setProperty("text", QString());
+        m_theme->setProperty("mode", u"system"_s);
 #else
         QVERIFY(find("serverField"));
 #endif
@@ -397,6 +438,12 @@ private Q_SLOTS:
             for (const Size &s : sizes) {
                 resize(s.w, s.h);
                 shot(u"%1-signin-%2"_s.arg(QLatin1String(s.name), QLatin1String(mode)));
+#ifdef KY_KROTRI
+                QVERIFY(tap("useSelfHosted"));
+                shot(u"%1-selfhosted-%2"_s.arg(QLatin1String(s.name), QLatin1String(mode)));
+                QTest::keyClick(m_window, Qt::Key_Escape);
+                QVERIFY(find("hostedSignIn"));
+#endif
             }
         }
         resize(1280, 800);
@@ -513,6 +560,10 @@ private Q_SLOTS:
         const auto type = [&](const QString &text) { for (const QChar c : text) QTest::keyClick(m_window, c.toLatin1()); };
         const char *fields[] = {"serverField", "userField", "passwordField"};
         resize(1280, 800);
+#ifdef KY_KROTRI
+        QVERIFY(tap("useSelfHosted"));
+        QTest::qWait(100); // the form takes its place
+#endif
         for (int i = 0; i < 3; ++i) {
             QVERIFY(tap(fields[i]));
             type(login[i]);
@@ -522,6 +573,7 @@ private Q_SLOTS:
         QQuickItem *problem = search(m_window->contentItem(), u"signInProblem"_s);
         QVERIFY2(prop("inside").toBool(), qPrintable(problem ? problem->property("text").toString() : u"no answer"_s));
         QCOMPARE(find("accountLine")->property("text").toString(), login[1]);
+        QCOMPARE(find("serverLine")->property("text").toString(), QString(login[0]).remove(u"https://"_s));
 
         QVERIFY(QMetaObject::invokeMethod(m_window, "newNotebook", Q_ARG(QVariant, {}), Q_ARG(QVariant, {})));
         QVERIFY(find("nameField"));
@@ -547,10 +599,23 @@ private Q_SLOTS:
         QCOMPARE(find("syncLine")->property("text").toString(), u"Up to date"_s);
         QCOMPARE(block(0)->property("text").toString(), u"written in the window"_s);
         shot(u"desktop-signed-in"_s);
+        resize(360, 720);
+        back(u"nav"_s);
+        checkTargets();
+        shot(u"phone-signed-in"_s);
+        resize(1280, 800);
         m_window->setProperty("view", u"settings"_s);
         QVERIFY(find("settingsScroll"));
         shot(u"desktop-signed-in-settings"_s);
         QVERIFY(QDir(m_data.path()).entryList(QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty()); // no Secret Service, no files
+        back(u"nav"_s);
+        QVERIFY(tap("signOutButton"));
+        QVERIFY(find("confirmAction"));
+        QTest::qWait(400); // the dialog fades in
+        QVERIFY(tap("confirmAction"));
+        QTRY_VERIFY_WITH_TIMEOUT(!prop("inside").toBool(), 15000);
+        QVERIFY(find("tryDemo"));
+        QCOMPARE(prop("server").toString(), QString());
     }
 
     void cleanupTestCase()

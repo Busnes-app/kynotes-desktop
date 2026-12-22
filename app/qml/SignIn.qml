@@ -5,14 +5,37 @@ Flickable {
     id: root
     property var app
     readonly property bool hosted: app.info.hosted === true
+    // In a Krotri build the address form is the second choice, opened by its own button.
+    property bool selfHosted: false
+    readonly property bool typing: !hosted || selfHosted
+    property bool krotriAddress: false // typed into the self-hosted form, where it must not be used
     property bool busy: false
     property string problem
     contentHeight: column.height
     boundsBehavior: Flickable.StopAtBounds
     clip: true
 
+    function choose(own) {
+        selfHosted = own
+        problem = ""
+        password.text = ""
+        contentY = 0
+        if (own)
+            server.input.forceActiveFocus()
+        else
+            root.forceActiveFocus()
+    }
+    // Before a password is typed: is this Krotri's own address?
+    function check() {
+        problem = ""
+        Core.call("checkServer", { origin: server.text }, result => {
+            krotriAddress = result !== undefined && result !== null && result.krotri === true
+            if (krotriAddress)
+                password.text = ""
+        })
+    }
     function signIn() {
-        if (busy)
+        if (busy || krotriAddress)
             return
         busy = true
         problem = ""
@@ -22,7 +45,7 @@ Flickable {
                 problem = error.message
                 return
             }
-            password.text = ""
+            choose(false)
             root.app.refreshState()
         })
     }
@@ -32,9 +55,10 @@ Flickable {
         if (y + item.height + 24 > contentY + height || y < contentY)
             contentY = Math.max(0, Math.min(contentHeight - height, y - height / 3))
     }
+    Shortcut { sequences: ["Escape", StandardKey.Back]; enabled: root.visible && root.hosted && root.selfHosted && !root.busy; onActivated: root.choose(false) }
     onHeightChanged: {
         for (const f of [server, user, password])
-            if (f.input.activeFocus)
+            if (typing && f.input.activeFocus)
                 show(f)
     }
 
@@ -49,6 +73,7 @@ Flickable {
             y: Math.max(28, (column.height - foot.implicitHeight - 24 - implicitHeight) / 2)
             spacing: 18
             Image {
+                objectName: "appIcon"
                 source: "qrc:/artwork/app.png"
                 width: 72; height: 72
                 sourceSize: Qt.size(144, 144)
@@ -69,28 +94,47 @@ Flickable {
                 wrapMode: Text.WordWrap
                 horizontalAlignment: Text.AlignHCenter
             }
-            Notice { visible: !root.hosted && text !== ""; tone: "warning"; text: root.app.info.problem || "" }
+            Notice { visible: root.typing && text !== ""; tone: "warning"; text: root.app.info.problem || "" }
 
             Column {
                 width: parent.width
                 spacing: 14
-                visible: !root.hosted
-                Field { id: server; objectName: "serverField"; width: parent.width; label: i18n("Server address"); placeholder: "https://notes.example.com"; input.inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoAutoUppercase; onAccepted: user.input.forceActiveFocus() }
-                Field { id: user; objectName: "userField"; width: parent.width; label: i18n("Email or username"); input.inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText; onAccepted: password.input.forceActiveFocus() }
-                Field { id: password; objectName: "passwordField"; width: parent.width; label: i18n("Password"); secret: true; onAccepted: root.signIn() }
+                visible: root.typing
+                Txt {
+                    visible: root.hosted
+                    width: parent.width
+                    text: i18n("Sign in to a KyNotes server that you or your organisation runs. Your %1 does not work here.", Theme.accountName)
+                    color: Theme.ink
+                    size: 14
+                    wrapMode: Text.WordWrap
+                    horizontalAlignment: Text.AlignHCenter
+                }
+                Field { id: server; objectName: "serverField"; enabled: !root.busy; onTextChanged: root.check(); width: parent.width; label: i18n("Server address"); placeholder: "https://notes.example.com"; input.inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoAutoUppercase; onAccepted: user.input.forceActiveFocus() }
+                Notice { objectName: "krotriAddress"; visible: root.krotriAddress; tone: "danger"; text: i18n("That address belongs to Krotri. Go back and use your %1. Never type its password here.", Theme.accountName) }
+                Field { id: user; objectName: "userField"; enabled: !root.krotriAddress; width: parent.width; label: i18n("Email or username"); input.inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText; onAccepted: password.input.forceActiveFocus() }
+                Field { id: password; objectName: "passwordField"; enabled: !root.krotriAddress; width: parent.width; label: i18n("Password"); secret: true; onAccepted: root.signIn() }
                 Notice { objectName: "signInProblem"; visible: text !== ""; tone: "danger"; text: root.problem }
                 PushBtn {
+                    objectName: "signInButton"
                     width: parent.width
                     kind: "primary"
-                    enabled: !root.busy && server.text.trim() !== "" && user.text.trim() !== "" && password.text !== ""
+                    enabled: !root.busy && !root.krotriAddress && server.text.trim() !== "" && user.text.trim() !== "" && password.text !== ""
                     text: root.busy ? i18n("Signing in…") : i18n("Sign in")
                     onClicked: root.signIn()
+                }
+                PushBtn {
+                    objectName: "backToAccount"
+                    visible: root.hosted
+                    width: parent.width
+                    enabled: !root.busy
+                    text: i18n("Back to %1", Theme.accountName)
+                    onClicked: root.choose(false)
                 }
             }
             Column {
                 width: parent.width
                 spacing: 14
-                visible: root.hosted
+                visible: !root.typing
                 PushBtn {
                     objectName: "hostedSignIn"
                     width: parent.width
@@ -100,15 +144,22 @@ Flickable {
                 }
                 Txt {
                     width: parent.width
-                    text: i18n("Signing in with your %1 is not ready on Linux. Until then you can look around in the demo.", Theme.accountName)
+                    text: i18n("Signing in with your %1 is not ready on Linux yet.", Theme.accountName)
                     color: Theme.ink
                     size: 14
                     wrapMode: Text.WordWrap
                     horizontalAlignment: Text.AlignHCenter
                 }
+                PushBtn {
+                    objectName: "useSelfHosted"
+                    width: parent.width
+                    text: i18n("Use a self-hosted server")
+                    onClicked: root.choose(true)
+                }
             }
             PushBtn {
                 objectName: "tryDemo"
+                visible: !root.hosted || !root.selfHosted
                 width: parent.width
                 text: i18n("Try demo")
                 onClicked: root.app.ask("demo", {}, () => root.app.refreshState())

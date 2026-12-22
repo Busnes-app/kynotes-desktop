@@ -17,7 +17,7 @@ Sheet {
     }
     Txt { width: parent.width; text: sheet.message; color: Theme.ink; wrapMode: Text.WordWrap }
     Buttons {
-        PushBtn { kind: sheet.danger ? "danger" : "primary"; text: sheet.action; onClicked: { sheet.close(); sheet.done() } }
+        PushBtn { objectName: "confirmAction"; kind: sheet.danger ? "danger" : "primary"; text: sheet.action; onClicked: { sheet.close(); sheet.done() } }
         PushBtn { text: i18n("Cancel"); onClicked: sheet.close() }
     }
 }

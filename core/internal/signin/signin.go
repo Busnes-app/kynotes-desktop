@@ -52,7 +52,11 @@ func (p Password) SignIn(ctx context.Context) (Result, error) {
 	if p.Username == "" || p.Password == "" {
 		return Result{}, errors.New("Enter your username and password.")
 	}
-	c, err := api.New(p.Origin, api.Session{})
+	origin, err := SelfHosted(p.Origin)
+	if err != nil {
+		return Result{}, err
+	}
+	c, err := api.New(origin, api.Session{})
 	if err != nil {
 		return Result{}, err
 	}

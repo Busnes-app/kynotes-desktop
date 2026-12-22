@@ -20,7 +20,8 @@ func Name() string {
 	return "KyNotes"
 }
 
-// HostedOrigin is the built-in server, or "" when the user names their own.
+// HostedOrigin is Krotri's own server, or "" in a build that has none. Either build also signs in
+// to a server the user names.
 func HostedOrigin() string {
 	if ID != "krotri" {
 		return ""

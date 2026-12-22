@@ -13,6 +13,8 @@ Kirigami.AbstractApplicationWindow {
     property var folders: []
     property var pages: []
     readonly property var status: info.status || ({})
+    // The server the account belongs to, as people read it.
+    readonly property string server: (info.origin || "").replace("https://", "")
     readonly property bool inside: info.signedIn === true || info.demo === true
 
     // Where the user is.
@@ -165,7 +167,7 @@ Kirigami.AbstractApplicationWindow {
     function newNotebook(password, name) {
         const create = (value, secret) => Core.call("createNotebook", { name: value, password: secret || "" }, (made, error) => {
             if (error && error.code === "password") {
-                names.ask({ title: i18n("Enter your password"), hint: error.message, label: i18n("Password"), action: i18n("Create notebook"), secret: true, done: typed => create(value, typed) })
+                names.ask({ title: i18n("Enter your password"), hint: i18n("%1\n%2 on %3", error.message, info.username, server), label: i18n("Password"), action: i18n("Create notebook"), secret: true, done: typed => create(value, typed) })
             } else if (error) {
                 fail(error)
             } else {
@@ -237,7 +239,7 @@ Kirigami.AbstractApplicationWindow {
     Shortcut { sequences: [StandardKey.New]; enabled: win.inside && win.view === "notes" && win.book !== null && win.book.canWrite; onActivated: win.newPage() }
     // An open dialog or menu takes Escape and Back itself.
     readonly property bool covered: C.Overlay.overlay !== null && C.Overlay.overlay.visible
-    Shortcut { sequences: ["Escape", StandardKey.Back]; enabled: !win.covered && (win.view !== "notes" || !win.wide); onActivated: win.back() }
+    Shortcut { sequences: ["Escape", StandardKey.Back]; enabled: win.inside && !win.covered && (win.view !== "notes" || !win.wide); onActivated: win.back() }
 
     NameSheet { id: names }
     ConfirmSheet { id: confirm }

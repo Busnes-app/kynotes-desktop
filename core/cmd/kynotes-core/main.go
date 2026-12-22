@@ -72,7 +72,7 @@ type params struct {
 type State struct {
 	Brand      string         `json:"brand"`
 	Name       string         `json:"name"`
-	Hosted     bool           `json:"hosted"` // no server address to ask for
+	Hosted     bool           `json:"hosted"` // Krotri Account comes first, a self-hosted server second
 	Version    string         `json:"version"`
 	SignedIn   bool           `json:"signedIn"`
 	Demo       bool           `json:"demo"`
@@ -268,7 +268,7 @@ func (a *app) close() {
 
 func (a *app) signIn(ctx context.Context, p params) error {
 	var method signin.Method = signin.Password{Origin: p.Origin, Username: p.Username, Password: p.Password}
-	if brand.HostedOrigin() != "" {
+	if brand.HostedOrigin() != "" && p.Origin == "" {
 		method = signin.Hosted{}
 	}
 	got, err := method.SignIn(ctx)
@@ -309,6 +309,9 @@ func (a *app) call(ctx context.Context, method string, p params) (any, error) {
 	switch method {
 	case "state":
 		return a.state(), nil
+	case "checkServer": // asked while the address is typed, before there is a password; sends nothing
+		_, err := signin.SelfHosted(p.Origin)
+		return map[string]bool{"krotri": errors.Is(err, signin.ErrKrotriAddress)}, nil
 	case "signIn":
 		return nil, a.signIn(ctx, p)
 	case "signOut":

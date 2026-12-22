@@ -146,12 +146,13 @@ Rectangle {
         id: foot
         anchors.bottom: parent.bottom
         width: parent.width
-        height: account.height + 8
+        height: account.y + account.height + 4
         color: Theme.sidebar
         Rectangle { width: parent.width; height: 1; color: Theme.line }
+        Txt { id: place; objectName: "serverLine"; visible: text !== ""; x: 16; y: 10; width: parent.width - 32; text: root.app.server; elide: Text.ElideMiddle; size: 12; color: Theme.ink }
         Item {
             id: account
-            y: 4
+            y: place.visible ? place.y + place.height : 4
             width: parent.width
             height: Math.max(52, names.implicitHeight + 12)
             Column {
