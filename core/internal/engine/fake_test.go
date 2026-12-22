@@ -138,6 +138,13 @@ func fail(w http.ResponseWriter, status int, code string) {
 
 func reply(w http.ResponseWriter, v any) { json.NewEncoder(w).Encode(v) }
 
+// set changes the server between requests.
+func (f *fake) set(change func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	change()
+}
+
 func (f *fake) handle(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	if hook := f.onSave; hook != nil && r.Method == "PUT" {

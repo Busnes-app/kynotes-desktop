@@ -143,7 +143,7 @@ func TestOfflineEditsSurviveARestart(t *testing.T) {
 	book, err := a.CreateNotebook(ctx, "Work")
 	must(t, err)
 	must(t, a.Sync(ctx, false))
-	f.down = true
+	f.set(func() { f.down = true })
 	page, err := a.CreatePage(book, Quick, "Train")
 	must(t, err)
 	typeText(t, a, page, "written on a train")
@@ -155,7 +155,7 @@ func TestOfflineEditsSurviveARestart(t *testing.T) {
 	if s := text(t, a, page); s != "written on a train" {
 		t.Fatal(s)
 	}
-	f.down = false
+	f.set(func() { f.down = false })
 	must(t, a.Sync(ctx, false))
 	if a.Unsent() != 0 || len(titles(a, book)) != 1 {
 		t.Fatal(a.Unsent(), titles(a, book))
@@ -165,11 +165,11 @@ func TestOfflineEditsSurviveARestart(t *testing.T) {
 func TestLostAnswerIsNotAConflict(t *testing.T) {
 	f, a, _, book, page := pair(t)
 	typeText(t, a, page, "second")
-	f.dropping = true
+	f.set(func() { f.dropping = true })
 	if a.Sync(ctx, true) == nil {
 		t.Fatal("the answer was not lost")
 	}
-	f.dropping = false
+	f.set(func() { f.dropping = false })
 	typeText(t, a, page, "third") // typed before the retry
 	must(t, a.Sync(ctx, true))
 	if len(f.conflicts) != 0 || len(titles(a, book)) != 1 || a.Unsent() != 0 {
@@ -241,7 +241,7 @@ func TestPageDeletedElsewhereIsRecovered(t *testing.T) {
 func TestRefusedEditIsKept(t *testing.T) {
 	f, a, _, _, page := pair(t)
 	typeText(t, a, page, "not allowed")
-	f.refuse = 403
+	f.set(func() { f.refuse = 403 })
 	must(t, a.Sync(ctx, true))
 	p, err := a.OpenPage(page)
 	must(t, err)
@@ -257,7 +257,7 @@ func TestRefusedEditIsKept(t *testing.T) {
 func TestTypingDuringASaveIsSentToo(t *testing.T) {
 	f, a, b, _, page := pair(t)
 	typeText(t, a, page, "one")
-	f.onSave = func() { typeText(t, a, page, "one two") }
+	f.set(func() { f.onSave = func() { typeText(t, a, page, "one two") } })
 	must(t, a.Sync(ctx, true))
 	must(t, a.Sync(ctx, true))
 	must(t, b.Sync(ctx, false))
@@ -286,7 +286,7 @@ func TestEndedSessionKeepsEdits(t *testing.T) {
 	f, a, _, _, page := pair(t)
 	typeText(t, a, page, "still here")
 	f.mu.Lock()
-	f.people = map[string]*person{}
+	f.set(func() { f.people = map[string]*person{} })
 	f.mu.Unlock()
 	if err := a.Sync(ctx, true); !errors.Is(err, ErrSignedOut) {
 		t.Fatal(err)
