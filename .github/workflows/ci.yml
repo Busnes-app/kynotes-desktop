@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  merge_group:
   workflow_dispatch:
 
 permissions:
@@ -48,12 +49,14 @@ jobs:
       - name: Protocol copies match the server
         run: scripts/check-protocol.sh "$PWD/server" HEAD
       - name: Test against the real server
+        # Both brands: ky over plain HTTP, krotri as released over HTTPS.
         run: |
           (cd server && CGO_ENABLED=0 go build -o "$RUNNER_TEMP/kynotes-server" ./cmd/kynotes-server)
           cd core && KYNOTES_SERVER_BIN="$RUNNER_TEMP/kynotes-server" go test -count=1 -v -tags kynotes_loopback ./internal/realserver
 
   # Builds the window in the KDE SDK and runs every ctest there (run-tests in the manifest).
   flatpak:
+    name: ${{ matrix.brand }} (${{ matrix.runner }})
     needs: core
     strategy:
       fail-fast: false
@@ -69,7 +72,7 @@ jobs:
       - name: Install Flatpak and the SDK
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder elfutils
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder elfutils appstream dbus-bin
           flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
           for attempt in 1 2 3; do
             flatpak install --user -y --noninteractive flathub org.kde.Platform//6.11 org.kde.Sdk//6.11 org.freedesktop.Sdk.Extension.golang//25.08 && break

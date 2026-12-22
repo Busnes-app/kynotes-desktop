@@ -2,7 +2,7 @@
 
 Linux client for [KyNotes](https://github.com/Busnes-app/KyNotes-server): end-to-end encrypted
 notebooks on the desktop and on Linux phones, part of the [busnes.app](https://busnes.app) suite.
-The same source builds **KyNotes**, for a server you run, and **Krotri Notes**, for krotri.app.
+The same source builds **KyNotes**, for a server you run, and **Krotri Notes**, for krotri.app or a server you run.
 
 This is pre-release software. No version has been published yet.
 
@@ -15,9 +15,9 @@ This is pre-release software. No version has been published yet.
 - Keys and session in the Secret Service (KWallet, GNOME Keyring). Without one, nothing is written
   to disk and the app says so.
 
-Signing in works with a KyNotes server and a password. **Krotri Notes cannot sign in yet**: how
-the encryption keys reach a Linux app from a Krotri Account is not decided. It offers an offline
-demo. [docs/PARITY.md](docs/PARITY.md) compares it with the Android app.
+Both apps sign in to a KyNotes server you run, with a password. **Krotri Notes cannot sign in with
+a Krotri Account yet**: how the encryption keys reach a Linux app from there is not decided. Both
+offer an offline demo. [docs/PARITY.md](docs/PARITY.md) compares it with the Android app.
 
 ## Build
 

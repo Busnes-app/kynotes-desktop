@@ -5,7 +5,8 @@ in the app and has no control for it.
 
 | Feature | Linux | Notes |
 | --- | --- | --- |
-| Self-hosted sign-in with a password | done | password stays on the device |
+| Self-hosted sign-in with a password | done | in both brands; password stays on the device; Krotri Notes refuses krotri.app addresses here |
+| Which server the account belongs to | done | next to its name, in Settings and when its password is asked |
 | Krotri sign-in (hosted) | missing | see below |
 | QR device pairing | missing | Android pairs a phone from the web app; no Linux design |
 | Company sign-in (OIDC) on a self-hosted server | missing | needs the same decision as hosted sign-in |
@@ -37,7 +38,8 @@ in the app and has no control for it.
 A Krotri Account signs in through a browser, and the browser hands the encryption keys to the
 app. On Android a verified web link carries them. Linux has no equal: any program can claim a
 custom URL scheme or a loopback port. Until a design is approved, `signin.Hosted` reports that
-sign-in is not available, and nothing listens for it.
+sign-in is not available, and nothing listens for it. Until then Krotri Notes works with a
+self-hosted server or as a demo.
 
 ## Known limits
 
