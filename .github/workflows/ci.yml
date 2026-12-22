@@ -35,3 +35,11 @@ jobs:
       - name: Test
         working-directory: core
         run: go test -race ./...
+      - name: Fetch the server
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Busnes-app/KyNotes-server
+          path: server
+          persist-credentials: false
+      - name: Protocol copies match the server
+        run: scripts/check-protocol.sh "$PWD/server" HEAD
