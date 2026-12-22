@@ -218,7 +218,8 @@ func (a *app) resume() {
 	acc, session, err := a.keeper.Load()
 	switch {
 	case err != nil:
-		a.problem = "Your system's password store did not answer, so a saved sign-in cannot be opened. If you sign in now, you stay signed in only until you close the app.\n" + err.Error()
+		a.problem = "Your system's password store did not answer, so a saved sign-in cannot be opened. If you sign in now, you stay signed in only until you close the app."
+		fmt.Fprintln(os.Stderr, "kynotes-core: Secret Service:", err)
 	case acc != nil:
 		c, err := api.New(acc.Origin, session)
 		if err == nil {
