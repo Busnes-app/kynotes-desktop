@@ -8,12 +8,24 @@ package realserver
 import (
 	"bufio"
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
+	"log"
+	"math/big"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -50,12 +62,12 @@ func (s *server) start() {
 		"KYNOTES_SERVER_DEV_INSECURE_COOKIES=true", "KYNOTES_RATELIMIT_LOGIN_PER_MINUTE=1000", "PUSH_RELAY_URL=", "APNS_RELAY_URL=",
 		"BOOTSTRAP_ADMIN_USER=root", "BOOTSTRAP_ADMIN_PASS=disposable admin password 1",
 		"BOOTSTRAP_EVERYDAY_USER="+user, "BOOTSTRAP_EVERYDAY_PASS="+firstPassword)
-	log, err := os.OpenFile(filepath.Join(s.dir, "server.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	out, err := os.OpenFile(filepath.Join(s.dir, "server.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	defer log.Close()
-	cmd.Stdout, cmd.Stderr = log, log
+	defer out.Close()
+	cmd.Stdout, cmd.Stderr = out, out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 	if err := cmd.Start(); err != nil {
 		s.t.Fatal(err)
@@ -115,11 +127,11 @@ type device struct {
 	events []map[string]string
 }
 
-func launch(t *testing.T, bin, name string) *device {
+func launch(t *testing.T, bin, name string, env ...string) *device {
 	t.Helper()
 	d := &device{t: t, name: name, dir: t.TempDir(), wait: map[int]chan reply{}}
 	cmd := exec.Command(bin, "-data", d.dir)
-	cmd.Env, cmd.Stderr = cleanEnv(), os.Stderr
+	cmd.Env, cmd.Stderr = append(cleanEnv(), env...), os.Stderr
 	d.in, _ = cmd.StdinPipe()
 	out, _ := cmd.StdoutPipe()
 	if err := cmd.Start(); err != nil {
@@ -293,8 +305,23 @@ func TestAgainstTheRealServer(t *testing.T) {
 	if bin == "" {
 		t.Skip("KYNOTES_SERVER_BIN is not set")
 	}
+	t.Run("ky", func(t *testing.T) { t.Parallel(); against(t, bin, false) })
+	t.Run("krotri", func(t *testing.T) { t.Parallel(); against(t, bin, true) })
+}
+
+// against runs everything with one brand. The ky core is built for tests and talks plain HTTP to
+// this machine. The krotri core is built as it is released, so it gets HTTPS: a small proxy in
+// front of the server, with a certificate from an authority that only these processes trust.
+func against(t *testing.T, bin string, krotri bool) {
 	core := filepath.Join(t.TempDir(), "kynotes-core")
-	if out, err := exec.Command("go", "build", "-tags", "kynotes_loopback", "-o", core, "../../cmd/kynotes-core").CombinedOutput(); err != nil {
+	build := []string{"build", "-o", core, "-tags", "kynotes_loopback"}
+	windowVar := "KYNOTES_WINDOW_TEST"
+	if krotri {
+		const brand = "github.com/Busnes-app/kynotes-desktop/core/internal/brand"
+		build = []string{"build", "-o", core, "-ldflags", "-X " + brand + ".ID=krotri -X " + brand + ".Domain=krotri.app"}
+		windowVar = "KYNOTES_WINDOW_TEST_KROTRI"
+	}
+	if out, err := exec.Command("go", append(build, "../../cmd/kynotes-core")...).CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	free, err := net.Listen("tcp", "127.0.0.1:0")
@@ -305,24 +332,36 @@ func TestAgainstTheRealServer(t *testing.T) {
 	free.Close()
 	s.start()
 	t.Cleanup(s.stop)
-	origin := "http://" + s.addr
+	plain := "http://" + s.addr
+	origin := plain
+	var trust []string
+	if krotri {
+		var authority string
+		origin, authority = secureProxy(t, plain)
+		trust = []string{"SSL_CERT_FILE=" + authority}
+		refusals(t, launch(t, core, "without the authority"), plain, origin)
+	}
 
-	a, b := launch(t, core, "A"), launch(t, core, "B")
+	a, b := launch(t, core, "A", trust...), launch(t, core, "B", trust...)
 	if f := a.try("signIn", args{"origin": origin, "username": user, "password": "wrong password"}, nil); f == nil {
 		t.Fatal("a wrong password signed in")
 	}
 	if f := a.try("signIn", args{"origin": origin, "username": user, "password": firstPassword}, nil); f == nil || !strings.Contains(f.Message, "web app") {
 		t.Fatal("a password an administrator set must be changed first:", f)
 	}
-	choosePassword(t, origin)
+	choosePassword(t, plain)
 	a.signIn(origin) // makes the account's keys
 	b.signIn(origin) // opens them
 
 	// The window signs in, makes a notebook and writes a page; A reads it.
-	if window := os.Getenv("KYNOTES_WINDOW_TEST"); window != "" {
+	if window := os.Getenv(windowVar); window != "" {
 		cmd := exec.Command(window, "realServer")
-		cmd.Env = append(cleanEnv(), "KYNOTES_WINDOW_LOGIN="+strings.Join([]string{origin, user, password}, "|"),
-			"KYNOTES_SCREENS="+os.Getenv("KYNOTES_SCREENS"), "QT_QPA_PLATFORM=offscreen", "QT_QUICK_BACKEND=software", "QT_FORCE_STDERR_LOGGING=1")
+		cmd.Env = append(cleanEnv(), "HOME="+t.TempDir(), "KYNOTES_WINDOW_LOGIN="+strings.Join([]string{origin, user, password}, "|"),
+			"QT_QPA_PLATFORM=offscreen", "QT_QUICK_BACKEND=software", "QT_FORCE_STDERR_LOGGING=1")
+		cmd.Env = append(cmd.Env, trust...)
+		if screens := os.Getenv("KYNOTES_SCREENS"); screens != "" {
+			cmd.Env = append(cmd.Env, "KYNOTES_SCREENS="+filepath.Join(screens, filepath.Base(t.Name())))
+		}
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
@@ -485,6 +524,80 @@ func TestAgainstTheRealServer(t *testing.T) {
 	})
 
 	a.t, b.t, s.t = t, t, t
-	a.call("signOut", nil, nil)
-	b.call("signOut", nil, nil)
+	for _, d := range []*device{a, b} {
+		d.call("signOut", nil, nil)
+		var state struct {
+			SignedIn         bool
+			Username, Origin string
+		}
+		if d.call("state", nil, &state); state.SignedIn || state.Username != "" || state.Origin != "" {
+			t.Fatalf("still signed in: %+v", state)
+		}
+		if f := d.try("notebooks", nil, nil); f == nil {
+			t.Fatal("notebooks can be read after signing out")
+		}
+	}
+}
+
+// refusals is what a released Krotri build must not do, tried without the test's authority.
+func refusals(t *testing.T, d *device, plain, secure string) {
+	t.Helper()
+	var state struct {
+		Brand            string
+		Hosted, SignedIn bool
+	}
+	if d.call("state", nil, &state); state.Brand != "krotri" || !state.Hosted {
+		t.Fatalf("not a krotri core: %+v", state)
+	}
+	for origin, why := range map[string]string{
+		"":                             "not available yet", // Krotri Account, not the form
+		plain:                          "https",
+		secure:                         "could not be reached", // an unknown certificate
+		"https://notes.krotri.app":     "belongs to Krotri",
+		"https://Notes.KROTRI.app.:80": "belongs to Krotri",
+	} {
+		if f := d.try("signIn", args{"origin": origin, "username": user, "password": password}, nil); f == nil || !strings.Contains(f.Message, why) {
+			t.Errorf("%q: %v, not %q", origin, f, why)
+		}
+	}
+	if d.call("state", nil, &state); state.SignedIn {
+		t.Fatal("signed in")
+	}
+}
+
+// secureProxy puts HTTPS in front of the server and returns its address and the file with the
+// authority that signed its certificate. Both are gone when the test ends.
+func secureProxy(t *testing.T, plain string) (origin, authority string) {
+	t.Helper()
+	sign := func(tpl, parent *x509.Certificate, public any, by *ecdsa.PrivateKey) []byte {
+		tpl.NotBefore, tpl.NotAfter = time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
+		der, err := x509.CreateCertificate(rand.Reader, tpl, parent, public, by)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return der
+	}
+	caKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	ca := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "disposable test authority"}, IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	caDER := sign(ca, ca, caKey.Public(), caKey)
+	leaf := sign(&x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "localhost"}, DNSNames: []string{"localhost"},
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}, ca, key.Public(), caKey)
+	authority = filepath.Join(t.TempDir(), "authority.pem")
+	if err := os.WriteFile(authority, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	target, err := url.Parse(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	proxy.ErrorLog = log.New(io.Discard, "", 0) // the server is stopped on purpose
+	srv := httptest.NewUnstartedServer(proxy)
+	srv.Config.ErrorLog = proxy.ErrorLog
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{leaf}, PrivateKey: key}}}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
+	return "https://localhost:" + port, authority
 }
