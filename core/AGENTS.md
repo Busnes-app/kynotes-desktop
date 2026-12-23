@@ -25,6 +25,11 @@ order.
 - An attachment opens only with the digest in its metadata. Without one it is listed with a
   `problem` and nothing is downloaded.
 - The store does not notice an older copy of a record that somebody put back.
+- Trust and floors hold only what an accepted key proved. A generation the server merely reports
+  lives in `book`, where the next report replaces it.
+- Missing is not deleted. A notebook the list leaves out is hidden (`book.Gone`) and erased only
+  after two direct answers a day apart (`askAbout`; `docs/PROTOCOL.md` has the answers). A 404 for one
+  object changes nothing before the change feed says `deleted`. No error, 401 or 403 ever erases.
 - A changed colleague key closes the notebook until the user accepts it. A verified mark belongs
   to one key.
 - After a notebook's migration marker, a name that opens without it is a rollback: the notebook
@@ -32,6 +37,15 @@ order.
   before the new name. The last name stays and the pages sync.
 - An account ends before anything else happens: `close` in `main.go` cancels its calls and waits
   until each is answered, so nothing of it is said or written after the sign-out is answered.
+- Who somebody is, the encryption key says that their password opened, with its device ID
+  (`account.Relate`). Origin, user ID and name are what a server says. On another key nothing opens:
+  the person chooses `mine` or `erase` (`admit` in `main.go`), because the server shows the same
+  after a replaced key and after a mix-up.
+- While the Secret Service does not answer, its item may be anybody's: a sign-in stays in memory
+  and neither writes nor deletes (`Keeper.unseen`).
+- Sign-out ends the session on the server, then deletes. When neither the item nor the note about
+  it can be written it is `unfinished`: nobody signs in, and `retry` goes on while the app runs. An
+  item without its notes folder is not opened.
 - Sign-out deletes the session item whatever the last write did, and looks whether it is gone. Until
   it is, the empty file `signed-out` keeps every later start from using it (`account.Forget`, `Load`).
 - What leaves the engine's lock is a copy. Return values, not pointers into its maps.

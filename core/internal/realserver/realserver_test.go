@@ -37,6 +37,8 @@ import (
 
 	"github.com/Busnes-app/ky-primitives/derive"
 	"github.com/Busnes-app/kynotes-desktop/core/internal/api"
+	"github.com/Busnes-app/kynotes-desktop/core/internal/keyprotocol"
+	"github.com/Busnes-app/kynotes-desktop/core/internal/teamkeys"
 )
 
 const (
@@ -322,7 +324,59 @@ func choosePassword(t *testing.T, origin string) {
 		t.Fatal(err)
 	}
 	body, _ := json.Marshal(map[string]any{"currentAuthSecret": old, "newAuthSecret": secret, "newLoginSalt": salt, "iterations": params.Iterations})
-	r, _ := http.NewRequestWithContext(t.Context(), "POST", origin+"/api/v1/auth/password", bytes.NewReader(body))
+	send(t, c, "POST", origin+"/api/v1/auth/password", body)
+	if err := c.Logout(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// replaceKey does what the web app does when somebody resets their encryption key.
+func replaceKey(t *testing.T, origin string) {
+	t.Helper()
+	c, err := api.NewSelfHosted(origin, api.Session{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	params, err := c.LoginParams(t.Context(), user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err := derive.AuthSecretContext(t.Context(), password, params.LoginSalt, params.Iterations, authLabel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, err := c.Login(t.Context(), user, secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := c.StepUp(t.Context(), secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	private, public, err := teamkeys.GeneratePQIdentity(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kek, err := teamkeys.UserKEK(password, params.LoginSalt, params.Iterations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapped, err := teamkeys.SealIdentity(kek, private, in.User.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(map[string]any{"publicKey": public, "wrapAlg": "aes-256-gcm", "wrappedPrivateKey": wrapped, "replace": true, "expectedDeviceId": old.DeviceID,
+		"recovery": map[string]any{"wrapAlg": "pbkdf2-sha256-600000/aes-256-gcm", "wrappedKey": make([]byte, keyprotocol.PQRecoveryBytes)}})
+	send(t, c, "PUT", origin+"/api/v1/me/identity", body)
+	if err := c.Logout(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// send makes a request that only the web app makes.
+func send(t *testing.T, c *api.Client, method, url string, body []byte) {
+	t.Helper()
+	r, _ := http.NewRequestWithContext(t.Context(), method, url, bytes.NewReader(body))
 	s := c.Session()
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("X-CSRF-Token", s.CSRF)
@@ -333,12 +387,9 @@ func choosePassword(t *testing.T, origin string) {
 		t.Fatal(err)
 	}
 	defer res.Body.Close()
-	if res.StatusCode != http.StatusNoContent {
+	if res.StatusCode/100 != 2 {
 		text, _ := io.ReadAll(res.Body)
-		t.Fatal("password change: ", res.Status, string(text))
-	}
-	if err := c.Logout(t.Context()); err != nil {
-		t.Fatal(err)
+		t.Fatal(method, " ", url, ": ", res.Status, " ", string(text))
 	}
 }
 
@@ -571,6 +622,36 @@ func against(t *testing.T, bin string, krotri bool) {
 				}
 				return nil
 			})
+		}
+	})
+
+	t.Run("a replaced encryption key", func(t *testing.T) {
+		a.t = t
+		s.stop()
+		a.edit(shared, args{"op": "text", "path": "0.0", "text": "Leeks, not sent yet"})
+		unsent := a.unsent()
+		s.start()
+		replaceKey(t, plain)
+		a.until("the end of the session", func() bool {
+			f := a.try("sync", nil, nil)
+			return f != nil && strings.Contains(f.Message, "session ended")
+		})
+		again := args{"origin": origin, "username": user, "password": password}
+		// The server says that it is the same user. The app opens nothing for the other key and asks.
+		for _, how := range []string{"", "nonsense"} {
+			again["how"] = how
+			if f := a.try("signIn", again, nil); f == nil || f.Code != "identity" {
+				t.Fatalf("%q: %+v", how, f)
+			}
+		}
+		if !strings.Contains(a.text(shared), "Leeks") || a.unsent() != unsent {
+			t.Fatal("the question changed what is kept")
+		}
+		again["how"] = "mine"
+		a.call("signIn", again, nil)
+		a.try("sync", nil, nil)
+		if !strings.Contains(a.text(shared), "Leeks") || a.unsent() != unsent || unsent == 0 {
+			t.Fatal("the unsent edit is lost", a.unsent(), a.text(shared))
 		}
 	})
 

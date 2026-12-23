@@ -54,7 +54,13 @@ func (e *Engine) Notebooks() []Notebook {
 		if b.Role == "" && b.Name == "" && b.problem == "" {
 			continue // still being read for the first time
 		}
-		n := Notebook{ID: b.ID, Name: b.Name, CanWrite: b.canWrite() && !e.locked(b), CanDelete: b.Role == "owner" && !b.gone, Problem: b.problem, Unreadable: len(b.Unreadable), Pages: len(e.items(b.ID, "page"))}
+		if b.Gone && !slices.ContainsFunc(e.editList(), func(ed *edit) bool { return ed.Container == b.ID }) {
+			continue
+		}
+		n := Notebook{ID: b.ID, Name: b.Name, CanWrite: b.canWrite() && !e.locked(b), CanDelete: b.Role == "owner" && !b.Gone, Problem: b.problem, Unreadable: len(b.Unreadable), Pages: len(e.items(b.ID, "page"))}
+		if b.Gone {
+			n.Problem = "The server no longer lists this notebook. Your unsent changes are kept on this device until you discard them."
+		}
 		if n.Name == "" {
 			n.Name = "Locked notebook"
 			if b.Shared == 0 {

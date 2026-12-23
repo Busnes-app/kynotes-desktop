@@ -27,13 +27,13 @@ type member struct {
 
 func isSteward(role string) bool { return role == "owner" || role == "admin" }
 
-// keyState is what this device remembers per notebook; every field only rises.
+// keyState is what this device remembers per notebook, and every field was proven by a key it
+// accepted. The generations a server only reports are not here: one number that is too high would
+// close the notebook for good. They are in book, where the next report replaces them.
 type keyState struct {
-	Mark       int64             `json:"mark"`              // highest generation accepted from itself or a current steward
-	Shared     int64             `json:"shared"`            // highest sharedGeneration seen
-	Generation int64             `json:"generation"`        // highest keyGeneration seen
-	Digests    map[string]string `json:"digests"`           // generation → SHA-256 of the key accepted for it
-	Objects    int64             `json:"objects,omitempty"` // 2 once the migration marker was seen
+	Mark    int64             `json:"mark"`              // highest generation accepted from itself or a current steward; only rises
+	Digests map[string]string `json:"digests"`           // generation → SHA-256 of the key accepted for it
+	Objects int64             `json:"objects,omitempty"` // 2 once the migration marker was seen
 }
 
 // Trust outlives sign-out: forgetting it would let a server start over with keys of its choosing.
@@ -97,13 +97,12 @@ func (e *KeyChangedError) Error() string {
 	return "The encryption key of " + clean(cmp.Or(e.Username, e.UserID)) + " changed. Compare it with them in Settings, Colleague keys, before this notebook syncs again."
 }
 
-// raise refuses a server that reports a lower generation than this device has seen, in an earlier
-// report or in a key it accepted.
-func (k *keyState) raise(c api.Container) error {
-	if c.SharedGeneration < k.Shared || c.KeyGeneration < k.Generation || c.KeyGeneration < k.Mark {
+// check refuses a server that reports a lower generation than one this device holds a key of, or no
+// key at all for a notebook that has one.
+func (k *keyState) check(c api.Container) error {
+	if c.KeyGeneration < k.Mark || c.SharedGeneration < 1 && k.Mark > 0 {
 		return ErrRollback
 	}
-	k.Shared, k.Generation = c.SharedGeneration, c.KeyGeneration
 	return nil
 }
 
@@ -126,8 +125,9 @@ type openedRing struct {
 // this bridge's own mark, any identity pinned before this call. The first key per generation
 // wins, across runs through the stored digest. A changed steward key is an error, never trusted.
 // It records nothing: what may be stored is in the result, and an error has none. These are the
-// checks teamkeys/authority.go asks of whoever opens an envelope.
-func openKeyring(containerID string, rows []api.Envelope, me self, members []member, pins map[string]string, known keyState) (openedRing, error) {
+// checks teamkeys/authority.go asks of whoever opens an envelope. reported is the generation the
+// server calls the current one.
+func openKeyring(containerID string, rows []api.Envelope, me self, members []member, pins map[string]string, known keyState, reported int64) (openedRing, error) {
 	out := openedRing{ring: map[int64][]byte{}, known: known}
 	out.known.Digests = map[string]string{}
 	for g, d := range known.Digests {
@@ -153,7 +153,7 @@ func openKeyring(containerID string, rows []api.Envelope, me self, members []mem
 		return true
 	}
 	open := func(alg string, envelope []byte, generation int64, sender []byte) []byte {
-		if len(me.raw) == teamkeys.PQPrivateBytes && alg != teamkeys.PQEnvelopeAlg && generation >= known.Generation {
+		if len(me.raw) == teamkeys.PQPrivateBytes && alg != teamkeys.PQEnvelopeAlg && generation >= reported {
 			return nil
 		}
 		if generation < 1 || generation > math.MaxUint32 {

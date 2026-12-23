@@ -34,9 +34,11 @@ type edit struct {
 	Remote    string          `json:"remote,omitempty"` // server ID, once a local object has one
 	Flight    *flight         `json:"flight,omitempty"`
 	Resolve   string          `json:"resolve,omitempty"` // conflict this copy keeps the text of
+	From      string          `json:"from,omitempty"`    // object whose text this copy keeps
 	Problem   string          `json:"problem,omitempty"` // refused: kept until the user decides
 
 	item *Item
+	lost bool // the server did not find the object; the change feed decides
 }
 
 // flight is a save whose answer is not known. It is sent again exactly as it was, so the server
@@ -526,10 +528,10 @@ func (e *Engine) Discard(id string) {
 	e.sweep()
 }
 
-// sweep forgets notebooks that were kept only for their edits.
+// sweep erases the notebooks that the server confirmed twice are lost, once they hold no edits.
 func (e *Engine) sweep() {
 	for id, b := range e.books {
-		if b.gone && !slices.ContainsFunc(e.editList(), func(ed *edit) bool { return ed.Container == id }) {
+		if b.Gone && b.Confirmed && !slices.ContainsFunc(e.editList(), func(ed *edit) bool { return ed.Container == id }) {
 			e.forget(id)
 		}
 	}
