@@ -34,7 +34,10 @@ jobs:
           go vet -tags kynotes_loopback ./...
       - name: Test
         working-directory: core
-        run: go test -race ./...
+        # The client also with the tag that allows plain HTTP: what a build for tests accepts is checked as well.
+        run: |
+          go test -race ./...
+          go test -race -tags kynotes_loopback ./internal/api
       - name: Fetch the server
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
