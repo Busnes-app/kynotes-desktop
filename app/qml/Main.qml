@@ -76,7 +76,8 @@ Kirigami.AbstractApplicationWindow {
     }
 
     function refreshState(done) {
-        const who = i => i.signedIn || i.demo ? JSON.stringify([i.demo, i.origin, i.username]) : ""
+        // The core's number for the person. Names and addresses can be the same for two of them.
+        const who = i => i.signedIn || i.demo ? i.session : 0
         Core.call("state", {}, result => {
             const changed = who(result) !== who(info)
             if (changed && inside)
@@ -167,7 +168,14 @@ Kirigami.AbstractApplicationWindow {
             pane = "nav"
     }
     function newPage() {
-        ask("createPage", { notebook: notebook, section: section }, made => {
+        editor.expecting = true // what is typed from now on is its title
+        Core.call("createPage", { notebook: notebook, section: section }, (made, error) => {
+            if (error) {
+                editor.expecting = false
+                editor.settle()
+                fail(error)
+                return
+            }
             refresh()
             openPage(made.id, true)
         })
@@ -186,6 +194,28 @@ Kirigami.AbstractApplicationWindow {
             }
         })
         names.ask({ title: i18n("New notebook"), label: i18n("Notebook name"), action: i18n("Create"), done: value => create(value) })
+    }
+    // Signs in. When this device holds notes that the new sign-in cannot be shown to own, the core
+    // opens nothing and the person is asked. done gets the error, or null, and whether they were asked.
+    function signIn(params, done) {
+        const go = how => Core.call("signIn", Object.assign({ how: how }, params), (result, error) => {
+            if (!error || !["identity", "other"].includes(error.code)) {
+                done(error || null, false)
+                return
+            }
+            done(error, true)
+            const own = error.code === "identity"
+            confirm.ask({
+                title: own ? i18n("Is this your account?") : i18n("Erase the other account?"),
+                message: error.message + "\n\n" + (own
+                    ? i18n("If you replaced your encryption key, this is your account: the notes and unsent changes on this device stay. If you did not, cancel and ask whoever runs the server.") + "\n\n" : "")
+                    + i18n("Erasing deletes the other account's notes, unsent changes and trusted keys from this device."),
+                also: own ? { action: i18n("It is my account"), done: () => go("mine") } : null,
+                action: i18n("Erase and sign in"),
+                done: () => go("erase")
+            })
+        })
+        go("")
     }
     function signOut() {
         if (info.demo) {
@@ -206,7 +236,11 @@ Kirigami.AbstractApplicationWindow {
     // Also after an error the account is closed. The sign-in page shows the error, as the problem in the state.
     function leave() { Core.call("signOut", {}, () => refreshState()) }
 
-    Component.onCompleted: refreshState()
+    Component.onCompleted: {
+        if (C.Overlay.overlay)
+            C.Overlay.overlay.visible = false // until its first use, or covered would be true from the start
+        refreshState()
+    }
 
     Timer { id: soon; interval: 60; onTriggered: win.refresh() }
     Connections {
@@ -260,6 +294,7 @@ Kirigami.AbstractApplicationWindow {
     property alias names: names
     property alias confirm: confirm
     property alias picker: picker
+    property alias editorView: editor
 
     Item {
         id: content

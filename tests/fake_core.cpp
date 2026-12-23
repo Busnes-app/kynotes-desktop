@@ -1,7 +1,9 @@
 // Stands in for kynotes-core in accounts_test: any name signs in, and everything an account shows
 // carries that name. "hold" keeps back the answers to a method until the next sign-in and gives
 // them then, which the real core never does; the window must not depend on that. After "stuck" a
-// sign-out ends the account and reports a problem, and the first page is that of a hosted brand.
+// sign-out ends the account and reports a problem, and the first page is that of a hosted brand;
+// after "jammed" that sign-out is not finished. After "alias" the server calls everybody by one name.
+// A password "asks" is answered with the question whose account this is.
 #include <QBuffer>
 #include <QCoreApplication>
 #include <QImage>
@@ -13,8 +15,9 @@
 
 using namespace Qt::StringLiterals;
 
-static QString s_who, s_former, s_problem;
-static bool s_stuck = false;
+static QString s_who, s_former, s_problem, s_alias, s_how;
+static bool s_stuck = false, s_jammed = false, s_unfinished = false;
+static int s_session = 0;
 static QStringList s_hold;
 static QList<QJsonObject> s_late;
 
@@ -32,9 +35,10 @@ static QJsonValue answer(const QString &method, const QJsonObject &p)
 {
     const QString who = s_who, page = who + u"-page"_s;
     if (method == "state"_L1) {
-        QJsonObject state{{u"brand"_s, u"ky"_s}, {u"hosted"_s, s_stuck}, {u"signedIn"_s, !who.isEmpty()}, {u"demo"_s, false}, {u"username"_s, who}, {u"problem"_s, s_problem}};
+        QJsonObject state{{u"brand"_s, u"ky"_s}, {u"hosted"_s, s_stuck}, {u"signedIn"_s, !who.isEmpty()}, {u"demo"_s, false}, {u"username"_s, s_alias.isEmpty() ? who : s_alias}, {u"problem"_s, s_problem}, {u"unfinished"_s, s_unfinished}};
         if (!who.isEmpty()) {
-            state.insert(u"origin"_s, u"https://%1.example.com"_s.arg(who));
+            state.insert(u"session"_s, s_session);
+            state.insert(u"origin"_s, u"https://%1.example.com"_s.arg(s_alias.isEmpty() ? who : s_alias));
             state.insert(u"status"_s, QJsonObject{{u"online"_s, true}, {u"unsent"_s, 0}, {u"refused"_s, 0}, {u"lastSync"_s, u"2026-01-01T00:00:00Z"_s}});
         }
         return state;
@@ -73,16 +77,26 @@ static QJsonValue answer(const QString &method, const QJsonObject &p)
     }
     if (method == "signIn"_L1) {
         s_who = p.value(u"username"_s).toString();
+        s_how = p.value(u"how"_s).toString();
+        ++s_session;
         s_problem.clear();
     } else if (method == "stuck"_L1)
         s_stuck = true;
+    else if (method == "jammed"_L1)
+        s_jammed = !s_jammed;
+    else if (method == "alias"_L1)
+        s_alias = p.value(u"name"_s).toString();
+    else if (method == "how"_L1)
+        return s_how;
     else if (method == "become"_L1) { // another account without a sign-out between
         s_who = p.value(u"name"_s).toString();
+        ++s_session;
         event("session");
     } else if (method == "signOut"_L1) {
         s_who.clear();
         if (s_stuck)
             s_problem = u"Signed out, but something is left."_s;
+        s_unfinished = s_jammed;
     } else if (method == "hold"_L1)
         s_hold << p.value(u"name"_s).toString();
     else if (method == "conflict"_L1)
@@ -96,7 +110,13 @@ int main(int argc, char *argv[])
     for (std::string line; std::getline(std::cin, line);) {
         const QJsonObject q = QJsonDocument::fromJson(QByteArray::fromStdString(line)).object();
         const QString method = q.value(u"method"_s).toString(), before = s_who;
-        QJsonObject a{{u"id"_s, q.value(u"id"_s)}, {u"result"_s, answer(method, q.value(u"params"_s).toObject())}};
+        const QJsonObject params = q.value(u"params"_s).toObject();
+        if (method == "signIn"_L1 && params.value(u"password"_s).toString() == "asks"_L1 && params.value(u"how"_s).toString().isEmpty()) {
+            say({{u"id"_s, q.value(u"id"_s)}, {u"error"_s, QJsonObject{{u"code"_s, u"identity"_s}, {u"message"_s, u"This account now has another encryption key."_s}}}});
+            event("session");
+            continue;
+        }
+        QJsonObject a{{u"id"_s, q.value(u"id"_s)}, {u"result"_s, answer(method, params)}};
         if (method == "signOut"_L1 && s_stuck)
             a = {{u"id"_s, q.value(u"id"_s)}, {u"error"_s, QJsonObject{{u"message"_s, s_problem}}}};
         if (s_hold.contains(method)) {

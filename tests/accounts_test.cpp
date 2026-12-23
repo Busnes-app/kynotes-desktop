@@ -108,6 +108,11 @@ class AccountsTest : public QObject
             out << u"clipboard"_s;
         return out;
     }
+    void shot(const QString &name)
+    {
+        if (const QString dir = qEnvironmentVariable("KYNOTES_SCREENS"); !dir.isEmpty())
+            QVERIFY(QDir().mkpath(dir) && m_window->grabWindow().save(dir + u"/notes-"_s + name + u".png"_s));
+    }
     bool has(const char *type, const QString &name) { return !holding(name).filter(QLatin1String(type)).isEmpty(); }
 
     void signIn(const QString &name)
@@ -237,6 +242,24 @@ private Q_SLOTS:
         QTRY_VERIFY(has("Main", u"charlie notebook"_s));
         nothingOf(u"bravo"_s);
     }
+    // The server can call two people by one name, at one address.
+    void anotherAccountWithTheSameName()
+    {
+        tell("alias", u"everybody"_s);
+        tell("become", u"echo"_s);
+        QTRY_VERIFY(has("Main", u"echo notebook"_s));
+        fill(u"echo"_s);
+        if (QTest::currentTestFailed())
+            return;
+        const QString name = m_window->property("info").value<QJSValue>().property(u"username"_s).toString();
+        tell("become", u"foxtrot"_s);
+        QTRY_VERIFY(has("Main", u"foxtrot notebook"_s));
+        QCOMPARE(m_window->property("info").value<QJSValue>().property(u"username"_s).toString(), name);
+        nothingOf(u"echo"_s);
+        tell("alias", {});
+        tell("become", u"charlie"_s);
+        QTRY_VERIFY(has("Main", u"charlie notebook"_s));
+    }
     // The core opens no file whose checksum it does not know: nothing here offers to.
     void aFileThatDoesNotOpenSaysWhy()
     {
@@ -284,6 +307,72 @@ private Q_SLOTS:
         signIn(u"delta"_s);
         QVERIFY(!said());
         QVERIFY(!has("Toast", u"Signed out"_s));
+    }
+    // A sign-out that is not finished is not a first page to sign in on.
+    void anUnfinishedSignOutOffersNoSignIn()
+    {
+        const auto seen = [&](const char *name) { return search(m_window->contentItem(), [&](QQuickItem *i) { return i->objectName() == QLatin1String(name); }) != nullptr; };
+        tell("jammed", {});
+        QVERIFY(tap("signOutButton"));
+        QVERIFY(tap("confirmAction"));
+        QTRY_VERIFY(seen("finishSignOut"));
+        QVERIFY(seen("coreProblem"));
+        for (const char *way : {"serverField", "passwordField", "signInButton", "hostedSignIn", "useSelfHosted", "tryDemo"})
+            QVERIFY2(!seen(way), way);
+        for (const QSize size : {QSize(1280, 800), QSize(360, 720)}) {
+            m_window->resize(size);
+            QTest::qWait(400);
+            shot(u"unfinished-%1"_s.arg(size.width()));
+        }
+        QVERIFY(tap("finishSignOut")); // still jammed
+        QTest::qWait(100);
+        QVERIFY(seen("finishSignOut"));
+        tell("jammed", {});
+        QVERIFY(tap("finishSignOut"));
+        QTRY_VERIFY(seen("useSelfHosted") && !seen("finishSignOut"));
+    }
+    // The core cannot tell a replaced key from another person. The window asks, and sends the answer.
+    void whoseAccountThisIs_data()
+    {
+        QTest::addColumn<QString>("button");
+        QTest::addColumn<QString>("how");
+        QTest::newRow("a replaced key") << u"confirmAlso"_s << u"mine"_s;
+        QTest::newRow("another person") << u"confirmAction"_s << u"erase"_s;
+    }
+    void whoseAccountThisIs()
+    {
+        QFETCH(QString, button);
+        QFETCH(QString, how);
+        const auto field = [&](const char *name) { return search(m_window->contentItem(), [&](QQuickItem *i) { return i->objectName() == QLatin1String(name); }); };
+        if (m_window->property("inside").toBool()) {
+            QVERIFY(tap("signOutButton"));
+            QVERIFY(tap("confirmAction"));
+        }
+        QVERIFY(tap("useSelfHosted"));
+        QTRY_VERIFY(field("passwordField"));
+        field("serverField")->setProperty("text", u"https://golf.example.com"_s);
+        field("userField")->setProperty("text", u"golf"_s);
+        field("passwordField")->setProperty("text", u"asks"_s);
+        QVERIFY(tap("signInButton"));
+        QTRY_VERIFY(field("confirmAlso"));
+        QTest::qWait(300);
+        shot(u"whose-account-%1"_s.arg(m_window->width()));
+        escape(); // no answer: nothing happens
+        QVERIFY(!m_window->property("inside").toBool() && !field("confirmAlso"));
+        m_window->resize(1280, 800);
+        QTest::qWait(300);
+        QVERIFY(tap("signInButton"));
+        QTRY_VERIFY(field("confirmAlso"));
+        shot(u"whose-account-%1"_s.arg(m_window->width()));
+        QVERIFY(tap(qPrintable(button)));
+        QTRY_VERIFY(m_window->property("inside").toBool());
+        QJSValue keep = m_engine->evaluate(u"(function(o) { return function(r) { o.objectName = r } })"_s);
+        QObject answer;
+        QQmlEngine::setObjectOwnership(&answer, QQmlEngine::CppOwnership);
+        Core::instance()->call(u"how"_s, {}, keep.call({m_engine->newQObject(&answer)}));
+        QTRY_COMPARE(answer.objectName(), how);
+        QTRY_VERIFY(!field("confirmAlso"));
+        QVERIFY(!has("ConfirmSheet", u"asks"_s));
     }
     void cleanupTestCase()
     {

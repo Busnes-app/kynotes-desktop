@@ -68,7 +68,7 @@ Rectangle {
                     tone: "danger"
                     text: i18n("Your session ended. Sign in again to keep syncing. Unsent changes are kept.")
                     PushBtn { text: i18n("Sign in again"); onClicked: root.app.names.ask({ title: i18n("Sign in again"), hint: i18n("%1 on %2", root.app.info.username, root.app.server), label: i18n("Password"), action: i18n("Sign in"), secret: true,
-                        done: typed => root.app.ask("signIn", { origin: root.app.info.origin, username: root.app.info.username, password: typed }, () => root.app.refreshState(() => root.app.refresh())) }) }
+                        done: typed => root.app.signIn({ origin: root.app.info.origin, username: root.app.info.username, password: typed }, (error, asked) => error ? asked || root.app.fail(error) : root.app.refreshState(() => root.app.refresh())) }) }
                 }
                 Notice { visible: (root.app.status.problem || "") !== ""; tone: "warning"; text: root.app.status.problem || "" }
                 Notice { visible: (root.app.status.damaged || 0) > 0; tone: "danger"; text: i18n("Some unsent changes on this device could not be read. They are still in the app's data folder.") }

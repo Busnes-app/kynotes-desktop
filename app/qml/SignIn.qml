@@ -7,7 +7,8 @@ Flickable {
     readonly property bool hosted: app.info.hosted === true
     // In a Krotri build the address form is the second choice, opened by its own button.
     property bool selfHosted: false
-    readonly property bool typing: !hosted || selfHosted
+    readonly property bool typing: !unfinished && (!hosted || selfHosted)
+    readonly property bool unfinished: app.info.unfinished === true // the last sign-out: nobody signs in before it is
     property bool krotriAddress: false // typed into the self-hosted form, where it must not be used
     property bool busy: false
     property string problem
@@ -44,7 +45,7 @@ Flickable {
             return
         busy = true
         problem = ""
-        Core.call("signIn", { origin: server.text, username: user.text.trim(), password: password.text }, (result, error) => {
+        root.app.signIn({ origin: server.text, username: user.text.trim(), password: password.text }, error => {
             busy = false
             if (error) {
                 problem = error.message
@@ -60,7 +61,7 @@ Flickable {
         if (y + item.height + 24 > contentY + height || y < contentY)
             contentY = Math.max(0, Math.min(contentHeight - height, y - height / 3))
     }
-    Shortcut { sequences: ["Escape", StandardKey.Back]; enabled: root.visible && root.hosted && root.selfHosted && !root.busy; onActivated: root.choose(false) }
+    Shortcut { sequences: ["Escape", StandardKey.Back]; enabled: root.visible && root.hosted && root.selfHosted && !root.busy && !root.app.covered; onActivated: root.choose(false) }
     onHeightChanged: {
         for (const f of [server, user, password])
             if (typing && f.input.activeFocus)
@@ -99,7 +100,19 @@ Flickable {
                 wrapMode: Text.WordWrap
                 horizontalAlignment: Text.AlignHCenter
             }
-            Notice { objectName: "coreProblem"; visible: text !== ""; tone: "warning"; text: root.app.info.problem || "" }
+            Notice { objectName: "coreProblem"; visible: text !== ""; tone: root.unfinished ? "danger" : "warning"; text: root.app.info.problem || "" }
+            PushBtn {
+                objectName: "finishSignOut"
+                visible: root.unfinished
+                width: parent.width
+                kind: "primary"
+                enabled: !root.busy
+                text: root.busy ? i18n("Signing out…") : i18n("Try to sign out again")
+                onClicked: {
+                    root.busy = true
+                    Core.call("signOut", {}, () => { root.busy = false; root.app.refreshState() })
+                }
+            }
 
             Column {
                 width: parent.width
@@ -139,7 +152,7 @@ Flickable {
             Column {
                 width: parent.width
                 spacing: 14
-                visible: !root.typing
+                visible: !root.typing && !root.unfinished
                 PushBtn {
                     objectName: "hostedSignIn"
                     width: parent.width
@@ -164,7 +177,7 @@ Flickable {
             }
             PushBtn {
                 objectName: "tryDemo"
-                visible: !root.hosted || !root.selfHosted
+                visible: !root.unfinished && (!root.hosted || !root.selfHosted)
                 width: parent.width
                 text: i18n("Try demo")
                 onClicked: root.app.ask("demo", {}, () => root.app.refreshState())
