@@ -16,6 +16,7 @@ qt_add_qml_module(kynotesapp
     src/BlockModel.cpp src/BlockModel.h
     src/Core.cpp src/Core.h
     src/InkItem.cpp src/InkItem.h
+    src/InputHold.cpp src/InputHold.h
     src/SpanHighlighter.cpp src/SpanHighlighter.h
     src/Theme.cpp src/Theme.h)
 target_sources(kynotesapp PRIVATE src/Images.cpp src/Images.h src/Setup.cpp src/Setup.h)

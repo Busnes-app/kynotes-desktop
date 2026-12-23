@@ -5,6 +5,7 @@
 #include "Setup.h"
 #include "Theme.h"
 
+#include <QClipboard>
 #include <QDir>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
@@ -144,6 +145,7 @@ private Q_SLOTS:
     {
         QStandardPaths::setTestModeEnabled(true);
         QSettings().clear();
+        QDir(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/qmlcache"_L1).removeRecursively();
         QVERIFY(m_data.isValid());
         QVERIFY(Core::instance()->start({u"-data"_s, m_data.path()}));
         m_engine = std::make_unique<QQmlApplicationEngine>();
@@ -155,6 +157,14 @@ private Q_SLOTS:
         m_theme = m_engine->singletonInstance<Theme *>("com.kysecurity.notes", "Theme");
         QVERIFY(m_theme);
         QVERIFY(QTest::qWaitForWindowExposed(m_window));
+    }
+
+    // In a Flatpak every file has the same date, so Qt would take a kept screen for the new one.
+    void noScreenIsKeptForTheNextVersion()
+    {
+        QTest::qWait(500);
+        const QDir cache(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/qmlcache"_L1);
+        QCOMPARE(cache.entryList(QDir::Files), QStringList());
     }
 
     void signInScreen()
@@ -233,6 +243,13 @@ private Q_SLOTS:
         // Looking at a page is not an edit.
         QTest::qWait(200);
         QVERIFY(!find("undo")->isEnabled());
+        // Back works before the first menu or dialog was opened.
+        resize(360, 720);
+        QCOMPARE(prop("pane").toString(), u"editor"_s);
+        QTest::keyClick(m_window, Qt::Key_Escape);
+        QCOMPARE(prop("pane").toString(), u"pages"_s);
+        m_window->setProperty("pane", u"editor"_s);
+        resize(1280, 800);
     }
 
     void typing()
@@ -285,6 +302,139 @@ private Q_SLOTS:
             QTest::qWait(60);
         }
         QCOMPARE(blocks(), before);
+    }
+
+    // Blocks move while the core works. Whatever is typed until then is applied whole, in its order,
+    // in the block it ends up in.
+    void typingWhileBlocksMove_data()
+    {
+        QTest::addColumn<QString>("keys"); // typed at once, without waiting for an answer
+        QTest::addColumn<QStringList>("texts");
+        const QString back4 = u"<<<<"_s; // selects four letters
+        QTest::newRow("equal length") << u"T"_s + back4 + u"GOOD"_s << QStringList{u"alpha GOOD"_s};
+        QTest::newRow("shorter") << u"T"_s + back4 + u"x"_s << QStringList{u"alpha x"_s};
+        QTest::newRow("deleted") << u"T"_s + back4 + u"~"_s << QStringList{u"alpha "_s};
+        QTest::newRow("pasted over it") << u"T"_s + back4 + u"^"_s << QStringList{u"alpha gamma ray"_s};
+        QTest::newRow("composed") << u"T"_s + back4 + u"%"_s << QStringList{u"alpha 你好"_s};
+        QTest::newRow("split over a selection") << u"T"_s + back4 + u"|new"_s << QStringList{u"alpha "_s, u"new"_s};
+        QTest::newRow("several in a row") << u"T"_s + back4 + u"x~~yz|one|%two"_s + back4 + u"^|end"_s << QStringList{u"alphayz"_s, u"one"_s, u"你gamma ray"_s, u"end"_s};
+        QTest::newRow("joined again") << u"|~"_s + back4 + u"!"_s << QStringList{u"alpha !"_s};
+    }
+    void typingWhileBlocksMove()
+    {
+        QFETCH(QString, keys);
+        QFETCH(QStringList, texts);
+        const int before = blocks();
+        tap(block(1));
+        QTest::keyClick(m_window, Qt::Key_End, Qt::ControlModifier);
+        QTest::keyClick(m_window, Qt::Key_Return);
+        QTRY_COMPARE(blocks(), before + 1);
+        for (const char c : QByteArray("alpha beta"))
+            QTest::keyClick(m_window, c);
+        QTRY_COMPARE(block(2)->property("text").toString(), u"alpha beta"_s);
+        QTest::qWait(100);
+        QGuiApplication::clipboard()->setText(u"gamma ray"_s);
+        QObject *editor = m_window->property("editorView").value<QObject *>();
+        QVERIFY(editor);
+        for (const QChar c : std::as_const(keys)) {
+            switch (c.unicode()) {
+            case 'T': // the block becomes a heading
+                QMetaObject::invokeMethod(editor, "setType", Q_ARG(QVariant, u"heading"_s), Q_ARG(QVariant, 2));
+                QVERIFY(editor->property("waiting").toBool());
+                break;
+            case '<': QTest::keyClick(m_window, Qt::Key_Left, Qt::ShiftModifier); break;
+            case '~': QTest::keyClick(m_window, Qt::Key_Backspace); break;
+            case '|': QTest::keyClick(m_window, Qt::Key_Return); break;
+            case '^': QTest::keyClick(m_window, Qt::Key_V, Qt::ControlModifier); break;
+            case '%': // an on-screen keyboard: composed, then chosen
+                for (const QString &part : {u"n"_s, u"ni"_s, u"ni hao"_s}) {
+                    QInputMethodEvent composing(part, {});
+                    QCoreApplication::sendEvent(QGuiApplication::focusObject(), &composing);
+                }
+                {
+                    QInputMethodEvent chosen;
+                    chosen.setCommitString(u"你好"_s);
+                    QCoreApplication::sendEvent(QGuiApplication::focusObject(), &chosen);
+                }
+                break;
+            default: QTest::keyClick(m_window, c.toLatin1());
+            }
+        }
+        const auto shown = [&] {
+            QStringList out;
+            for (int i = 2; i < 2 + blocks() - before && block(i); ++i)
+                out << block(i)->property("text").toString();
+            return out;
+        };
+        QTRY_COMPARE(shown(), texts);
+        QTest::qWait(150);
+        QCOMPARE(shown(), texts);
+        // The core has the same.
+        const QString page = prop("page").toString();
+        QVERIFY(open(u"Sketch: garden plan"_s));
+        QVERIFY(open(u"Welcome to %1"_s.arg(QStringLiteral(KY_NAME))));
+        QCOMPARE(prop("page").toString(), page);
+        QTRY_COMPARE(shown(), texts);
+        while (blocks() > before) {
+            tap(block(2));
+            const int now = blocks();
+            QMetaObject::invokeMethod(editor, "structure", Q_ARG(QVariant, (QVariantMap{{u"op"_s, u"remove"_s}, {u"path"_s, block(2)->parentItem()->parentItem()->property("b_path")}})));
+            QTRY_COMPARE(blocks(), now - 1);
+        }
+    }
+
+    // Not from the keyboard, so not held: a paste with the mouse, or a program that reads the screen.
+    void changedWhileBlocksMove()
+    {
+        const int before = blocks();
+        tap(block(1));
+        QTest::keyClick(m_window, Qt::Key_End, Qt::ControlModifier);
+        QTest::keyClick(m_window, Qt::Key_Return);
+        for (const char c : QByteArray("alpha beta"))
+            QTest::keyClick(m_window, c);
+        QTRY_COMPARE(blocks(), before + 1);
+        QTRY_COMPARE(block(2)->property("text").toString(), u"alpha beta"_s);
+        QTest::qWait(100);
+        for (int i = 0; i < 5; ++i)
+            QTest::keyClick(m_window, Qt::Key_Left);
+        QQuickItem *text = block(2);
+        QTest::keyClick(m_window, Qt::Key_Return); // "alpha" and " beta"
+        QMetaObject::invokeMethod(text, "remove", Q_ARG(int, 6), Q_ARG(int, 10)); // of what still shows
+        QTRY_COMPARE(blocks(), before + 2);
+        QTRY_COMPARE(block(3)->property("text").toString(), u" "_s);
+        QCOMPARE(block(2)->property("text").toString(), u"alpha"_s);
+        QTest::keyClick(m_window, Qt::Key_End);
+        QTest::keyClick(m_window, Qt::Key_Return);
+        QMetaObject::invokeMethod(block(2), "insert", Q_ARG(int, 0), Q_ARG(QString, u"The "_s));
+        QTRY_COMPARE(blocks(), before + 3);
+        QTRY_COMPARE(block(2)->property("text").toString(), u"The alpha"_s);
+        QObject *editor = m_window->property("editorView").value<QObject *>();
+        while (blocks() > before) {
+            const int now = blocks();
+            QMetaObject::invokeMethod(editor, "structure", Q_ARG(QVariant, (QVariantMap{{u"op"_s, u"remove"_s}, {u"path"_s, block(2)->parentItem()->parentItem()->property("b_path")}})));
+            QTRY_COMPARE(blocks(), now - 1);
+        }
+    }
+
+    // Another page is opened before the core has split the block: the words stay on their page.
+    void leavingWhileBlocksMove()
+    {
+        const int before = blocks();
+        tap(block(1));
+        QTest::keyClick(m_window, Qt::Key_End, Qt::ControlModifier);
+        QQuickItem *other = row(u"Sketch: garden plan"_s);
+        QVERIFY(other);
+        for (const char c : QByteArray("\rstays"))
+            QTest::keyClick(m_window, c == '\r' ? Qt::Key_Return : Qt::Key(c - 'a' + Qt::Key_A));
+        tap(other);
+        QTRY_COMPARE(m_window->findChild<QQuickItem *>(u"pageTitle"_s)->property("text").toString(), u"Sketch: garden plan"_s);
+        QVERIFY(open(u"Welcome to %1"_s.arg(QStringLiteral(KY_NAME))));
+        QTRY_COMPARE(blocks(), before + 1);
+        QCOMPARE(block(2)->property("text").toString(), u"stays"_s);
+        tap(block(2));
+        QMetaObject::invokeMethod(m_window->property("editorView").value<QObject *>(), "structure",
+                                  Q_ARG(QVariant, (QVariantMap{{u"op"_s, u"remove"_s}, {u"path"_s, block(2)->parentItem()->parentItem()->property("b_path")}})));
+        QTRY_COMPARE(blocks(), before);
     }
 
     void keyboardNewline() // an on-screen keyboard sends Enter as text
@@ -344,14 +494,19 @@ private Q_SLOTS:
 
     void createPage()
     {
-        QVERIFY(tap("newPage"));
-        QTRY_COMPARE(find("pageTitle")->property("text").toString(), QString()); // shows "Untitled page"
-        QTRY_VERIFY(find("pageTitle")->hasActiveFocus());
-        QTest::keyClick(m_window, Qt::Key_A, Qt::ControlModifier);
+        QVERIFY(tap("newPage")); // and typed at once, before the page is there
         for (const char c : QByteArray("Shopping"))
             QTest::keyClick(m_window, c);
+        QTRY_COMPARE(find("pageTitle")->property("text").toString(), u"Shopping"_s);
+        QVERIFY(find("pageTitle")->hasActiveFocus());
         QTest::keyClick(m_window, Qt::Key_Return);
         QTRY_VERIFY(block(0)->hasActiveFocus());
+        QVERIFY(row(u"Shopping"_s));
+        QVERIFY(tap("newPage"));
+        QTRY_VERIFY(find("pageTitle")->property("text").toString().isEmpty()); // shows "Untitled page"
+        QTRY_VERIFY(find("pageTitle")->hasActiveFocus());
+        for (const char c : QByteArray("Later"))
+            QTest::keyClick(m_window, c);
         QVERIFY(row(u"Shopping"_s));
     }
 

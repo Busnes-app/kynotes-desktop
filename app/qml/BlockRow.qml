@@ -79,7 +79,7 @@ Item {
                     Glyph { visible: root.b_checked; anchors.centerIn: parent; name: "check"; size: 15; colour: Theme.buttonText }
                 }
             }
-            onClicked: root.editor.apply({ op: "check", path: root.b_path, on: !root.b_checked })
+            onClicked: root.editor.later(() => root.editor.apply({ op: "check", path: root.b_path, on: !root.b_checked }))
         }
 
         TextEdit {
@@ -125,33 +125,41 @@ Item {
                 const now = styles.raw()
                 if (now === sent)
                     return
-                if (root.editor.waiting) { // blocks are moving: keep the letters for the place they go to
-                    const more = Math.max(0, now.length - sent.length)
-                    let at = 0
-                    while (at < sent.length && now[at] === sent[at]) at++
-                    root.editor.typed += now.slice(at, at + more)
+                // What changed: old text from..to became more.
+                const old = sent
+                let from = 0, same = 0
+                while (from < Math.min(old.length, now.length) && now[from] === old[from]) from++
+                while (same < Math.min(old.length, now.length) - from && now[now.length - 1 - same] === old[old.length - 1 - same]) same++
+                const to = old.length - same, more = now.slice(from, now.length - same)
+                const back = () => {
                     loading = true
-                    text = sent
-                    cursorPosition = at
+                    text = old
+                    cursorPosition = from
                     loading = false
+                }
+                if (root.editor.waiting) { // the keyboard is held then; this is a paste with the mouse, or another program
+                    back()
+                    const e = root.editor
+                    e.later(() => e.put(root, old, from, to, more))
                     return
                 }
                 // On-screen keyboards send Enter as text.
-                if (!root.code && now.length === sent.length + 1 && now.split("\n").length === sent.split("\n").length + 1) {
-                    let at = 0
-                    while (at < sent.length && now[at] === sent[at]) at++
-                    if (now[at] === "\n") {
-                        loading = true
-                        text = sent
-                        loading = false
-                        root.editor.structure({ op: "split", path: root.b_path, start: at, end: at })
-                        return
-                    }
+                if (!root.code && more === "\n") {
+                    back()
+                    root.editor.structure({ op: "split", path: root.b_path, start: from, end: to })
+                    return
                 }
                 sent = now
                 root.editor.apply({ op: "text", path: root.b_path, text: now })
             }
-            onActiveFocusChanged: if (activeFocus && root.editor) root.editor.current = root
+            onActiveFocusChanged: {
+                if (!activeFocus || !root.editor)
+                    return
+                const e = root.editor
+                e.current = root
+                if (e.waiting && !e.showing) // tapped while blocks move: what is typed next belongs here
+                    e.later(() => { if (root) e.focusBlock(root.b_path, edit.cursorPosition) })
+            }
             onCursorRectangleChanged: if (activeFocus && root.editor) root.editor.follow(root)
 
             Keys.onPressed: event => {
@@ -202,7 +210,9 @@ Item {
             wrapMode: Text.WordWrap
         }
     }
-    onB_textChanged: if (!edit.loading) edit.load()
+    onB_textChanged: sync()
+    // Also when b_text stays the same: a row keeps its place when blocks move, and its own typing.
+    function sync() { if (!edit.loading) edit.load() }
 
     // Everything that is not text.
     Column {
