@@ -13,8 +13,9 @@
 
 void setUpApplication()
 {
-    // Qt keeps compiled screens in the user's cache and tells old ones by the program's date. In a
-    // Flatpak every file has the same date, so after an update the old screens would still show.
+    // Qt keeps screens it had to compile in the user's cache and tells old ones by their date. In a
+    // Flatpak every file has the same date, so after an update the old ones would still show. This
+    // app's screens are compiled when it is built; one that is not must not be kept either.
     qputenv("QML_DISK_CACHE", "aot");
     // The organisation domain and application name make the D-Bus name com.kysecurity.notes and
     // the settings path. They never change with the brand.
