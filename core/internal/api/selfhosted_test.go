@@ -53,7 +53,7 @@ func TestLookAlikes(t *testing.T) {
 		}
 	}
 	// Letters of other scripts, and Krotri's name in the part before the @, are not an address at all.
-	for _, text := range []string{"kr\u043etri.app", "notes.krotr\u0456.app", "https://krotri.app@example.com", "https://krotri.app%2eexample.com", "", "http://notes.example.com", "http://127.0.0.1:8080", "http://localhost"} {
+	for _, text := range []string{"kr\u043etri.app", "notes.krotr\u0456.app", "https://krotri.app@example.com", "https://krotri.app%2eexample.com", "", "http://notes.example.com", "http://127.0.0.1.example.com", "http://localhost.example.com", "http://192.0.2.1", "http://127.0.0.2"} {
 		if got, err := SelfHosted(text); err == nil || errors.Is(err, ErrKrotriAddress) {
 			t.Errorf("%q: %q %v", text, got, err)
 		}
