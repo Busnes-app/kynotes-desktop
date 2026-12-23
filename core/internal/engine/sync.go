@@ -81,12 +81,25 @@ func (e *Engine) sync(ctx context.Context, sendOnly bool) error {
 	for _, c := range list {
 		listed[c.ID] = true
 	}
+	e.commitAll() // typed while the list was on its way
 	changed := false
+	var ask []string
 	for id, b := range e.books {
-		if !listed[id] && !b.gone {
-			b.gone, b.problem, changed = true, "You no longer have access to this notebook. Your unsent changes are kept on this device until you discard them.", true
-		} else if listed[id] && b.gone {
-			b.gone, b.problem, changed = false, "", true
+		if b.Gone == listed[id] {
+			b.Gone, b.Asked, b.Confirmed, b.problem, changed = !listed[id], time.Time{}, false, "", true
+			if err := e.st.Put("book-"+id, b); err != nil {
+				e.mu.Unlock()
+				return err
+			}
+			for page := range e.editors {
+				if i := e.item(page); i == nil || i.Container == id {
+					e.reload(page)
+				}
+			}
+		}
+		if b.Gone && !b.Confirmed && !sendOnly && time.Since(b.asking) >= keysFor && !(time.Since(b.Asked) >= 0 && time.Since(b.Asked) < goneAfter) {
+			b.asking = time.Now()
+			ask = append(ask, id)
 		}
 	}
 	e.sweep()
@@ -116,7 +129,88 @@ func (e *Engine) sync(ctx context.Context, sendOnly bool) error {
 			return err
 		}
 	}
+	for _, id := range ask {
+		if err := e.askAbout(ctx, id); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+// goneAfter is the time between the two answers that erase a notebook. A server that is restored or
+// repaired within it erases nothing.
+const goneAfter = 24 * time.Hour
+
+// askAbout asks the server about one notebook that its list left out. The list alone proves nothing:
+// a faulty server can send an empty one. The notebook is erased here when the server says twice, with
+// goneAfter in between, that it is lost, and has not listed it in all that time. docs/PROTOCOL.md has
+// what the server answers. A refusal, an error, an ended session or no answer says nothing.
+func (e *Engine) askAbout(ctx context.Context, id string) error {
+	lost, known, err := e.lost(ctx, id)
+	if api.Status(err) == http.StatusUnauthorized || ctx.Err() != nil {
+		return err
+	}
+	if !known {
+		return nil
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	b := e.books[id]
+	if b == nil {
+		return nil
+	}
+	switch {
+	case !lost:
+		b.Asked = time.Time{}
+	case time.Since(b.Asked) >= goneAfter && !b.Asked.IsZero():
+		b.Confirmed = true
+	default:
+		b.Asked = time.Now()
+	}
+	if err := e.st.Put("book-"+id, b); err != nil {
+		return err
+	}
+	e.sweep()
+	return nil
+}
+
+// lost reports whether the server says that a notebook is lost to this account: it does not know the
+// account as a member, or everything this device has of the notebook is deleted. known is false when
+// the answer says neither yes nor no.
+func (e *Engine) lost(ctx context.Context, id string) (lost, known bool, err error) {
+	deleted := map[string]bool{}
+	for cursor := "0"; ; {
+		page, err := e.api.Changes(ctx, id, cursor)
+		var refusal *api.Error
+		if errors.As(err, &refusal) && refusal.Status == http.StatusNotFound && refusal.Code == "not_found" {
+			return true, true, nil
+		}
+		if err != nil {
+			return false, false, err
+		}
+		for _, ch := range page.Changes {
+			if ch.Kind == "object" {
+				deleted[ch.ID] = ch.Deleted
+			}
+		}
+		if !page.HasMore || page.NextCursor == "" || page.NextCursor == cursor {
+			break
+		}
+		cursor = page.NextCursor
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, gone := range deleted {
+		if !gone {
+			return false, true, nil
+		}
+	}
+	for object, o := range e.objects {
+		if o.Container == id && !deleted[object] {
+			return false, true, nil
+		}
+	}
+	return true, true, nil
 }
 
 func (e *Engine) syncBook(ctx context.Context, c api.Container) error {
@@ -147,8 +241,8 @@ func (e *Engine) syncBook(ctx context.Context, c api.Container) error {
 	return e.pull(ctx, c.ID)
 }
 
-// openBook reads a notebook's members and keys, and its name. Nothing is used before the raised
-// floor and new pins are stored.
+// openBook reads a notebook's members and keys, and its name. Nothing is used before what it proved
+// is stored, and nothing is stored that it did not prove.
 func (e *Engine) openBook(ctx context.Context, c api.Container, force bool) error {
 	e.mu.Lock()
 	b := e.books[c.ID]
@@ -159,9 +253,8 @@ func (e *Engine) openBook(ctx context.Context, c api.Container, force bool) erro
 	if b.Unreadable == nil {
 		b.Unreadable = map[string]int64{}
 	}
-	before := e.trust.state(c.ID)
-	known := before
-	if err := known.raise(c); err != nil {
+	known := e.trust.state(c.ID)
+	if err := known.check(c); err != nil {
 		b.ring = nil
 		e.mu.Unlock()
 		return err
@@ -171,19 +264,12 @@ func (e *Engine) openBook(ctx context.Context, c api.Container, force bool) erro
 		e.mu.Unlock()
 		return nil
 	}
-	if before.Shared != known.Shared || before.Generation != known.Generation {
-		if err := e.amendTrust(func(t *Trust) { t.Containers[c.ID] = &known }); err != nil {
-			e.mu.Unlock()
-			return err
-		}
-	}
 	pins := maps.Clone(e.trust.Pins)
-	state := e.trust.state(c.ID)
 	ring, role := b.ring, b.Role
 	e.mu.Unlock()
 
 	if !fresh {
-		opened, r, names, err := e.readKeys(ctx, c, pins, state)
+		opened, r, names, err := e.readKeys(ctx, c, pins, known)
 		var changed *KeyChangedError
 		if errors.As(err, &changed) {
 			e.mu.Lock()
@@ -309,7 +395,7 @@ func (e *Engine) readKeys(ctx context.Context, c api.Container, pins map[string]
 		return openedRing{}, "", nil, err
 	}
 	me := self{userID: e.me.UserID, deviceID: e.me.DeviceID, raw: e.me.Private, orgID: e.me.OrgID}
-	opened, err := openKeyring(c.ID, rows, me, members, pins, known)
+	opened, err := openKeyring(c.ID, rows, me, members, pins, known, c.KeyGeneration)
 	return opened, role, names, err
 }
 
@@ -355,12 +441,30 @@ func (e *Engine) pull(ctx context.Context, container string) error {
 	e.mu.Lock()
 	changed := false
 	for _, id := range gone {
+		e.commit(id) // typed a moment ago
+		if ed := e.editOf(id); ed != nil && ed.Op != "delete" && ed.Container == container {
+			changed = true
+			if err := e.recover(ed, id); err != nil {
+				e.mu.Unlock()
+				return err
+			}
+		}
 		if o := e.objects[id]; o != nil && o.Container == container {
 			changed = true
 			e.dropObject(id)
 			e.reload(id)
 		}
 		delete(b.Unreadable, id)
+	}
+	// The server does not have these any more, and said so in an earlier answer.
+	for _, ed := range e.editList() {
+		if ed.lost && ed.Container == container && e.objects[ed.target()] == nil {
+			changed = true
+			if err := e.recover(ed, ed.target()); err != nil {
+				e.mu.Unlock()
+				return err
+			}
+		}
 	}
 	for id, seq := range want {
 		if o := e.objects[id]; o != nil && o.Seq == seq {
@@ -411,7 +515,9 @@ func (e *Engine) pull(ctx context.Context, container string) error {
 			continue
 		}
 		e.mu.Lock()
-		if g.err != nil { // made but never saved
+		if g.err != nil && e.objects[g.id] != nil {
+			b.Unreadable[g.id] = want[g.id] // listed and not found: asked for again
+		} else if g.err != nil { // made but never saved
 			delete(b.Unreadable, g.id)
 		} else if e.accept(b, g.id, want[g.id], g.object) {
 			changed = true
@@ -445,6 +551,7 @@ func (e *Engine) accept(b *book, id string, seq int64, o api.Object) bool {
 				return false // a save of ours landed while this was on its way
 			}
 			delete(b.Unreadable, id)
+			e.commit(id) // typed over the version from before
 			e.putObject(&object{ID: id, Container: b.ID, Raw: raw, Version: o.Version, Seq: seq, SavedAt: o.SavedAt})
 			e.reload(id)
 			return true
@@ -512,6 +619,12 @@ func (e *Engine) sendOne(ctx context.Context, id string) (wait bool, err error) 
 			e.mu.Unlock()
 			return false, nil
 		}
+		// A copy waits until its original has let go of the text. After a crash in between, the
+		// original writes the same copy again, and one that was sent by then would be there twice.
+		if from := e.edits[e.real(ed.From)]; from != nil && from.Op == "save" && from.Problem == "" && from.textChanged() {
+			e.mu.Unlock()
+			return true, nil
+		}
 		b := e.books[ed.Container]
 		if ed.Op == "delete" {
 			e.mu.Unlock()
@@ -547,7 +660,10 @@ func (e *Engine) sendOne(ctx context.Context, id string) (wait bool, err error) 
 			}
 			e.mu.Unlock()
 			if ed == nil { // deleted meanwhile
-				return false, e.api.DeleteObject(ctx, target)
+				if err := e.api.DeleteObject(ctx, target); api.Status(err) != http.StatusNotFound {
+					return false, err
+				}
+				return false, nil
 			}
 			if err != nil {
 				return false, err
@@ -709,15 +825,22 @@ func (e *Engine) sendDelete(ctx context.Context, id string) error {
 	e.mu.Lock()
 	target := e.edits[id].target()
 	e.mu.Unlock()
+	found := true
 	if target != "" {
-		if err := e.api.DeleteObject(ctx, target); err != nil {
+		err := e.api.DeleteObject(ctx, target)
+		if s := api.Status(err); s == http.StatusNotFound || s == http.StatusGone {
+			found, err = false, nil // the change feed says whether it is deleted
+		}
+		if err != nil {
 			return e.refused(id, target, err)
 		}
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.dropEdit(id)
-	e.dropObject(target)
+	if found {
+		e.dropObject(target)
+	}
 	return nil
 }
 
@@ -727,13 +850,15 @@ func (e *Engine) refused(id, target string, err error) error {
 	switch {
 	case api.Offline(err), status == 0, status == http.StatusUnauthorized:
 		return err
-	case (status == http.StatusNotFound || status == http.StatusGone) && target != "":
-		return e.recover(id, target)
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	ed := e.edits[id]
 	if ed == nil {
+		return nil
+	}
+	if (status == http.StatusNotFound || status == http.StatusGone) && target != "" {
+		ed.lost = true // nothing is given up before the change feed says that it is deleted (pull)
 		return nil
 	}
 	ed.Problem = "The server refused this change: " + err.Error()
@@ -745,15 +870,25 @@ func (e *Engine) refused(id, target string, err error) error {
 	return e.putEdit(ed)
 }
 
-// recover keeps the text of a page someone deleted while it was being edited here.
-func (e *Engine) recover(id, target string) error {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	ed := e.edits[id]
-	if ed == nil {
-		return nil
+// editOf is the unsent edit of the object the server calls id.
+func (e *Engine) editOf(id string) *edit {
+	if ed := e.edits[id]; ed != nil {
+		return ed
 	}
+	for _, ed := range e.edits {
+		if ed.Remote == id {
+			return ed
+		}
+	}
+	return nil
+}
+
+// recover keeps the text of a page someone deleted while it was being edited here. The caller holds
+// e.mu.
+func (e *Engine) recover(ed *edit, target string) error {
+	id := ed.ID
 	e.commit(id)
+	ed = e.edits[id]
 	i := e.item(id)
 	if i != nil && i.Type == "page" && ed.textChanged() {
 		if err := e.keepCopy(ed, i, " (recovered copy)", "del"+target, ""); err != nil {
@@ -802,7 +937,7 @@ func (e *Engine) keepCopy(ed *edit, i *Item, suffix, seed, conflict string) erro
 		return err
 	}
 	defer e.schedule(0)
-	return e.putEdit(&edit{ID: e.copyID(seed), Container: i.Container, Op: "save", Raw: raw, Rev: 1, Resolve: conflict})
+	return e.putEdit(&edit{ID: e.copyID(seed), Container: i.Container, Op: "save", Raw: raw, Rev: 1, Resolve: conflict, From: ed.ID})
 }
 
 // conflicted handles a save that lost to another one. Changes to different fields are merged;

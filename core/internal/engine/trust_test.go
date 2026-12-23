@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/Busnes-app/kynotes-desktop/core/internal/api"
 	"github.com/Busnes-app/kynotes-desktop/core/internal/teamkeys"
@@ -90,6 +91,9 @@ func TestNothingIsRecordedBeforeItIsProven(t *testing.T) {
 		return open(&trust)
 	}
 	for name, attack := range map[string]func(){
+		"a generation without a key":         func() { c.generation = 1000 },
+		"a sharing state without a key":      func() { c.shared, c.generation = 1000, 1000 },
+		"no sharing":                         func() { c.shared = 0 },
 		"an older generation":                func() { c.generation-- },
 		"an older sharing state":             func() { c.shared-- },
 		"another key for a known generation": func() { c.envelopes = []api.Envelope{seal(owner, owner, generation)} },
@@ -102,6 +106,29 @@ func TestNothingIsRecordedBeforeItIsProven(t *testing.T) {
 		if string(stored) != known {
 			t.Errorf("%s was recorded:\n%s\n%s", name, known, stored)
 		}
+		if p := e.Notebooks()[0].Problem; (name == "no sharing" || name == "an older generation") != (p == ErrRollback.Error()) {
+			t.Errorf("%s: %q", name, p)
+		}
+		// Neither is it held against the server once it reports the truth again, now or after a restart.
+		reset()
+		e.books[book].keyed = time.Time{} // when it reads the keys the next time
+		for _, e := range []*Engine{e, again()} {
+			must(t, e.Sync(ctx, false))
+			if b, n := e.books[book], e.Notebooks()[0]; n.Problem != "" || len(b.ring) == 0 || b.Generation != generation || b.Shared != shared {
+				t.Errorf("after %s the honest notebook stays closed: %+v", name, n)
+			}
+		}
+	}
+
+	// On first contact such a report proves nothing either.
+	reset()
+	f.set(func() { c.generation, c.envelopes = 1000, nil })
+	first := open(nil)
+	must(t, first.Sync(ctx, false))
+	reset()
+	must(t, first.Sync(ctx, false))
+	if n := first.Notebooks()[0]; n.Problem != "" || first.trust.state(book).Mark != generation {
+		t.Errorf("a number without a key closed the notebook: %+v", n)
 	}
 
 	// A changed key is remembered as changed; the pin stays and nothing opens.
@@ -168,7 +195,7 @@ func TestOnlyAStewardsKeyIsTaken(t *testing.T) {
 	rows := []api.Envelope{{DeviceID: me.device, KeyGeneration: 2, Alg: teamkeys.PQEnvelopeAlg, Envelope: b64(env)}}
 	for role, taken := range map[string]bool{"owner": true, "admin": true, "editor": false, "reader": false, "": false} {
 		who := member{Member: api.Member{UserID: sender.id, Role: role}, identity: &api.Identity{DeviceID: sender.device, PublicKey: sender.shown}}
-		got, err := openKeyring(book, rows, self{userID: me.id, deviceID: me.device, raw: me.private, orgID: fakeOrg}, []member{who}, nil, keyState{})
+		got, err := openKeyring(book, rows, self{userID: me.id, deviceID: me.device, raw: me.private, orgID: fakeOrg}, []member{who}, nil, keyState{}, 2)
 		must(t, err)
 		if n := len(got.ring); n != len(got.fresh) || n != len(got.known.Digests) || (n == 1) != taken || (got.known.Mark == 2) != taken {
 			t.Errorf("%q: %+v", role, got)

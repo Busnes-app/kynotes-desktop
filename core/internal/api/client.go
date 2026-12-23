@@ -429,11 +429,7 @@ func (c *Client) SaveObject(ctx context.Context, id string, sealed []byte, base,
 }
 
 func (c *Client) DeleteObject(ctx context.Context, id string) error {
-	err := c.json(ctx, "DELETE", "/api/v1/objects/"+esc(id), nil, nil)
-	if Status(err) == http.StatusNotFound {
-		return nil
-	}
-	return err
+	return c.json(ctx, "DELETE", "/api/v1/objects/"+esc(id), nil, nil)
 }
 
 func (c *Client) ResolveConflict(ctx context.Context, id string) error {

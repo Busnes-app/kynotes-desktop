@@ -27,6 +27,22 @@ The metadata of an attachment carries `ciphertextDigest`, the SHA-256 of the enc
 app writes it and opens an attachment only with it, as KyNotes for Android does. A file without it
 is listed, but does not open here yet.
 
+## When a notebook is missing
+
+`GET /containers` lists the notebooks of a live member. What is behind a missing one, the server says
+only when it is asked about it (`GET /containers/{id}/changes?since=0`):
+
+| What happened | List | Direct answer | This app |
+| --- | --- | --- | --- |
+| Removed from the notebook | missing | 404 `not_found` | erased after two such answers, 24 hours apart |
+| Notebook deleted | missing | 200, every page `deleted` | the same |
+| Faulty or partial list | missing | 200 with live pages | hidden, kept |
+| Organisation suspended, session ended | 401 | 401 | everything kept |
+| Outage, refusal, any other error | error | error | everything kept |
+
+Until it is erased a missing notebook stays sealed on disk and does not show. Pages with unsent edits
+do show, and hold the notebook until they are sent or discarded.
+
 ## When the server changes
 
 ```sh

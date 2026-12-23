@@ -38,9 +38,13 @@ type fake struct {
 	upload     []byte
 	shares     map[string]string
 
+	unlisted bool   // the list of notebooks is empty
 	down     bool   // refuse connections
 	dropping bool   // do saves, but lose every answer
 	refuse   int    // status for the next save
+	refusals int    // or for this many
+	hide     string // an object the server does not find
+	listing  func() // runs while a list is on its way
 	onSave   func() // runs before the next save is looked at
 }
 
@@ -56,6 +60,8 @@ type fakeBook struct {
 	seq                             int64
 	roles                           map[string]string
 	envelopes                       []api.Envelope
+	deleted                         bool
+	answer                          int // status for questions about it alone; 0 is an honest answer
 }
 
 type fakeObject struct {
@@ -93,7 +99,7 @@ func (p *person) account(origin string) Account {
 }
 
 // engine signs a person in on a new device.
-func (f *fake) engine(srv *httptest.Server, p *person, st *store.Store, trust *Trust) (*Engine, *[]Event) {
+func (f *fake) engine(srv *httptest.Server, p *person, st Records, trust *Trust) (*Engine, *[]Event) {
 	c, err := api.NewSelfHosted(srv.URL, api.Session{Cookie: p.id, CSRF: "c"})
 	if err != nil {
 		f.t.Fatal(err)
@@ -174,11 +180,28 @@ func (f *fake) handle(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
 		json.NewDecoder(r.Body).Decode(&in)
 	}
+	if b := f.containers[at(1)]; at(0) == "containers" && at(1) != "" {
+		if b == nil || b.roles[who] == "" {
+			fail(w, 404, "not_found")
+			return
+		}
+		if b.answer != 0 {
+			fail(w, b.answer, "broken")
+			return
+		}
+	}
+	if at(0) == "objects" && at(1) == f.hide && f.hide != "" {
+		fail(w, 404, "not_found")
+		return
+	}
 	switch route := r.Method + " " + at(0) + "/" + at(2); route {
 	case "GET containers/":
+		if f.listing != nil {
+			f.listing()
+		}
 		out := []api.Container{}
 		for _, b := range f.containers {
-			if b.roles[who] != "" {
+			if b.roles[who] != "" && !b.deleted && !f.unlisted {
 				out = append(out, api.Container{ID: b.id, Kind: "workbook", MetaCiphertext: b.meta, MetaVersion: b.metaVersion, KeyGeneration: b.generation, SharedGeneration: b.shared})
 			}
 		}
@@ -192,7 +215,7 @@ func (f *fake) handle(w http.ResponseWriter, r *http.Request) {
 		b.meta, b.metaVersion = in["metaCiphertext"].(string), b.metaVersion+1
 		reply(w, map[string]any{})
 	case "DELETE containers/":
-		delete(f.containers, at(1))
+		f.erase(at(1))
 		w.WriteHeader(204)
 	case "GET containers/members":
 		out := []api.Member{}
@@ -291,6 +314,18 @@ func (f *fake) handle(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// erase deletes a notebook as the server does: its members stay members, its objects are marked.
+func (f *fake) erase(id string) {
+	b := f.containers[id]
+	b.deleted = true
+	for _, o := range f.objects {
+		if o.container == id {
+			b.seq++
+			o.deleted, o.seq = true, b.seq
+		}
+	}
+}
+
 func (f *fake) save(w http.ResponseWriter, r *http.Request, who, id string) {
 	o := f.objects[id]
 	if o == nil || o.deleted {
@@ -299,7 +334,9 @@ func (f *fake) save(w http.ResponseWriter, r *http.Request, who, id string) {
 	}
 	if f.refuse != 0 {
 		status := f.refuse
-		f.refuse = 0
+		if f.refusals--; f.refusals <= 0 {
+			f.refuse = 0
+		}
 		fail(w, status, "forbidden")
 		return
 	}
