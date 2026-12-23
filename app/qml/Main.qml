@@ -203,8 +203,8 @@ Kirigami.AbstractApplicationWindow {
             done: leave
         }))
     }
-    // Also after an error the account is closed.
-    function leave() { Core.call("signOut", {}, (result, error) => refreshState(() => { if (error) fail(error) })) }
+    // Also after an error the account is closed. The sign-in page shows the error, as the problem in the state.
+    function leave() { Core.call("signOut", {}, () => refreshState()) }
 
     Component.onCompleted: refreshState()
 
