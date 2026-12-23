@@ -162,6 +162,15 @@ private Q_SLOTS:
     // In a Flatpak every file has the same date, so Qt would take a kept screen for the new one.
     void noScreenIsKeptForTheNextVersion()
     {
+        // The window's own screens are compiled into the program; this one is not, so Qt would keep it.
+        QTemporaryDir dir;
+        QFile file(dir.filePath(u"Loose.qml"_s));
+        QVERIFY(file.open(QIODevice::WriteOnly) && file.write("import QtQuick\nItem { property int n: width + 1 }\n") > 0);
+        file.close();
+        QQmlComponent loose(m_engine.get(), QUrl::fromLocalFile(file.fileName()));
+        QTRY_VERIFY(loose.isReady());
+        std::unique_ptr<QObject> made(loose.create());
+        QVERIFY(made);
         QTest::qWait(500);
         const QDir cache(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/qmlcache"_L1);
         QCOMPARE(cache.entryList(QDir::Files), QStringList());
@@ -416,9 +425,17 @@ private Q_SLOTS:
         }
     }
 
-    // Another page is opened before the core has split the block: the words stay on their page.
+    // Another page is opened, or this one closed, before the core has split the block: the words stay
+    // on their page.
+    void leavingWhileBlocksMove_data()
+    {
+        QTest::addColumn<bool>("closed");
+        QTest::newRow("another page") << false;
+        QTest::newRow("closed") << true;
+    }
     void leavingWhileBlocksMove()
     {
+        QFETCH(bool, closed);
         const int before = blocks();
         tap(block(1));
         QTest::keyClick(m_window, Qt::Key_End, Qt::ControlModifier);
@@ -426,8 +443,11 @@ private Q_SLOTS:
         QVERIFY(other);
         for (const char c : QByteArray("\rstays"))
             QTest::keyClick(m_window, c == '\r' ? Qt::Key_Return : Qt::Key(c - 'a' + Qt::Key_A));
-        tap(other);
-        QTRY_COMPARE(m_window->findChild<QQuickItem *>(u"pageTitle"_s)->property("text").toString(), u"Sketch: garden plan"_s);
+        if (closed)
+            QMetaObject::invokeMethod(m_window, "closePage"); // as when another notebook is chosen
+        else
+            tap(other);
+        QTRY_COMPARE(m_window->findChild<QQuickItem *>(u"pageTitle"_s)->property("text").toString(), closed ? QString() : u"Sketch: garden plan"_s);
         QVERIFY(open(u"Welcome to %1"_s.arg(QStringLiteral(KY_NAME))));
         QTRY_COMPARE(blocks(), before + 1);
         QCOMPARE(block(2)->property("text").toString(), u"stays"_s);
