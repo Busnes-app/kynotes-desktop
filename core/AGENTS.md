@@ -32,6 +32,8 @@ order.
   before the new name. The last name stays and the pages sync.
 - An account ends before anything else happens: `close` in `main.go` cancels its calls and waits
   until each is answered, so nothing of it is said or written after the sign-out is answered.
+- Sign-out deletes the session item whatever the last write did, and looks whether it is gone. Until
+  it is, the empty file `signed-out` keeps every later start from using it (`account.Forget`, `Load`).
 - What leaves the engine's lock is a copy. Return values, not pointers into its maps.
 - Refuse before the first upload or save what is certain to fail later: read only, no key, a name
   or file too large. What was typed before a notebook closed is still kept (`record`).

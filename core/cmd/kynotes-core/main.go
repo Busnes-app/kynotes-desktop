@@ -229,6 +229,9 @@ func (a *app) state() State {
 func (a *app) resume() {
 	acc, session, err := a.keeper.Load()
 	switch {
+	case errors.Is(err, account.ErrLeftBehind):
+		a.problem = "You signed out earlier, but your system's password store may still hold that sign-in. It is not used, and this app tries to delete it at every start. If the store does not answer and you sign in now, you stay signed in only until you close the app."
+		fmt.Fprintln(os.Stderr, "kynotes-core: Secret Service: the item of an ended sign-in could not be deleted")
 	case err != nil:
 		a.problem = "Your system's password store did not answer, so a saved sign-in cannot be opened. If you sign in now, you stay signed in only until you close the app."
 		fmt.Fprintln(os.Stderr, "kynotes-core: Secret Service:", err)
@@ -316,12 +319,23 @@ func (a *app) signIn(ctx context.Context, p params) error {
 		_ = got.Client.Logout(ctx)
 		return errors.New("Another account is signed in here. Sign it out first.")
 	}
+	return a.start(ctx, got.Account, got.Client)
+}
+
+// start keeps a new sign-in and opens it.
+func (a *app) start(ctx context.Context, acc engine.Account, c *api.Client) error {
 	a.close()
-	if err := a.keeper.Keep(got.Account, got.Client.Session()); err != nil {
-		_ = got.Client.Logout(ctx) // nobody holds this session any more
+	known := a.keeper.Holds(acc)
+	if err := a.keeper.Keep(acc, c.Session()); err != nil {
+		_ = c.Logout(ctx) // nobody holds this session any more
 		return err
 	}
-	return a.open(got.Account, got.Client)
+	err := a.open(acc, c)
+	if err != nil && !known { // a sign-in that failed must not come back at the next start
+		_ = c.Logout(ctx)
+		err = errors.Join(err, a.keeper.Forget())
+	}
+	return err
 }
 
 func (a *app) signOut(ctx context.Context) error {
@@ -339,7 +353,8 @@ func (a *app) signOut(ctx context.Context) error {
 	}
 	if err := a.keeper.Forget(); err != nil {
 		a.mu.Lock()
-		a.problem = "Signing out could not delete everything on this device: " + err.Error()
+		err = fmt.Errorf("You are signed out, but not everything could be deleted. %w", err)
+		a.problem = err.Error()
 		a.mu.Unlock()
 		return err
 	}

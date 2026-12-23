@@ -576,7 +576,10 @@ func against(t *testing.T, bin string, krotri bool) {
 
 	a.t, b.t, s.t = t, t, t
 	for _, d := range []*device{a, b} {
-		d.call("signOut", nil, nil)
+		// No Secret Service answers here, so nobody can say that it holds no earlier sign-in.
+		if f := d.try("signOut", nil, nil); f == nil || !strings.HasPrefix(f.Message, "You are signed out, but") {
+			t.Fatalf("%s: signOut: %+v", d.name, f)
+		}
 		var state struct {
 			SignedIn         bool
 			Username, Origin string
