@@ -401,9 +401,39 @@ func TestAttachmentRoundTrip(t *testing.T) {
 	if !bytes.Equal(plain, data) || got.Name != file.Name || got.Size != int64(len(data)) {
 		t.Fatal(got)
 	}
+	other, err := a.AddFile(ctx, page, "other.txt", "text/plain", []byte("other"))
+	must(t, err)
+	f.set(func() { f.files[file.ID], f.files[other.ID] = f.files[other.ID], f.files[file.ID] })
+	for _, id := range []string{file.ID, other.ID} {
+		if _, plain, err := b.ReadFile(ctx, page, id); plain != nil || !errors.Is(err, errOtherFile) {
+			t.Fatal("another file of the same page opened in its place", err)
+		}
+	}
+	f.set(func() { f.files[file.ID], f.files[other.ID] = f.files[other.ID], f.files[file.ID] })
 	f.files[file.ID][20] ^= 1
 	if _, _, err := b.ReadFile(ctx, page, file.ID); err == nil {
 		t.Fatal("a changed file opened")
+	}
+}
+
+// Metadata without a digest.
+func TestFileWithoutADigestIsListedButNotOpened(t *testing.T) {
+	f, a, _, book, page := pair(t)
+	file, err := a.AddFile(ctx, page, "web.txt", "text/plain", []byte("from the web"))
+	must(t, err)
+	if file.Problem != "" {
+		t.Fatal(file)
+	}
+	meta, err := notecrypto.SealAttachmentMeta(a.books[book].writeKey(), book, page, notecrypto.AttachmentMeta{Name: "web.txt", Type: "text/plain", Size: 12})
+	must(t, err)
+	f.set(func() { f.metas[file.ID] = b64(meta); delete(f.files, file.ID) })
+	files, err := a.Files(ctx, page)
+	must(t, err)
+	if len(files) != 1 || files[0].Name != "web.txt" || files[0].Size != 12 || files[0].Problem == "" {
+		t.Fatal(files)
+	}
+	if _, plain, err := a.ReadFile(ctx, page, file.ID); plain != nil || err == nil || err.Error() != files[0].Problem {
+		t.Fatal("opened, or asked the server for it", err)
 	}
 }
 

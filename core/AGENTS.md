@@ -8,8 +8,8 @@ order.
 | --- | --- |
 | `keyprotocol`, `teamkeys`, `notecrypto` | copies of the server's code, see `docs/PROTOCOL.md` |
 | `doc` | a page body: view, edits, text; keeps what it does not know |
-| `api` | HTTPS client, TLS floor, no redirects |
-| `signin` | the `Method` port: `Password` and `Hosted`; `SelfHosted` checks a typed address |
+| `api` | HTTPS client, TLS floor, no redirects; `NewSelfHosted` checks the address and is the only way to a client |
+| `signin` | the `Method` port: `Password` and `Hosted` |
 | `account` | Secret Service items and which notes folder belongs to whom |
 | `store` | sealed records on disk |
 | `engine` | sync, outbox, conflicts, trust, files, share links, demo |
@@ -20,6 +20,11 @@ order.
 - A save that may have arrived is sent again **unchanged, with the same idempotency key**.
 - Conflicts merge field by field. When both sides changed the text, the server's text stays and
   this device's becomes a "(conflicting copy)" page, saved before the conflict is closed.
+- A key counts only after `openKeyring` checked who sealed it (`teamkeys/authority.go` has the list).
+  Trust changes only through `amendTrust`: checked first, then stored, then in force.
+- An attachment opens only with the digest in its metadata. Without one it is listed with a
+  `problem` and nothing is downloaded.
+- The store does not notice an older copy of a record that somebody put back.
 - A changed colleague key closes the notebook until the user accepts it. A verified mark belongs
   to one key.
 - After a notebook's migration marker, a name that opens without it is a rollback: the notebook

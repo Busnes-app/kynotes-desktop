@@ -13,5 +13,6 @@ First version, 0.1.0.
 - A notebook whose current key this device does not have is read only, and says so.
 - An offline demo.
 - Notebooks, sections, section groups and pages, with a block editor and ink.
+- A file attached in the web app is listed, but does not open here yet.
 - Offline changes, sync, and a copy of your text when two devices change the same page.
 - Search on the device, attachments, share links, colleague keys with safety numbers.

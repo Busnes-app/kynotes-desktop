@@ -51,7 +51,8 @@ static QJsonValue answer(const QString &method, const QJsonObject &p)
     if (method == "search"_L1)
         return QJsonArray{QJsonObject{{u"notebook"_s, who + u"-book"_s}, {u"notebookName"_s, who}, {u"section"_s, who}, {u"sectionTitle"_s, who}, {u"page"_s, page}, {u"title"_s, who + u" hit"_s}, {u"snippet"_s, who}}};
     if (method == "files"_L1)
-        return QJsonArray{QJsonObject{{u"id"_s, who + u"-file"_s}, {u"name"_s, who + u".png"_s}, {u"type"_s, u"image/png"_s}, {u"size"_s, 7}}};
+        return QJsonArray{QJsonObject{{u"id"_s, who + u"-file"_s}, {u"name"_s, who + u".png"_s}, {u"type"_s, u"image/png"_s}, {u"size"_s, 7}},
+            QJsonObject{{u"id"_s, who + u"-web"_s}, {u"name"_s, who + u".jpg"_s}, {u"type"_s, u"image/jpeg"_s}, {u"size"_s, 7}, {u"problem"_s, u"This file does not open here yet. Open it in the web app, or attach it here again."_s}}};
     if (method == "share"_L1)
         return QJsonObject{{u"url"_s, u"https://example.com/share/"_s + who + u"#key"_s}};
     if (method == "pageText"_L1)

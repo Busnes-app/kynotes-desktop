@@ -22,7 +22,7 @@ in the app and has no control for it.
 | Offline changes and sync | done | a sync every 30 seconds while open; no background sync |
 | Conflicts | done | changes to different things merge; when both changed the text, yours moves to a "(conflicting copy)" page, with your title |
 | Search on the device | done | |
-| Attachments: add, save, remove | done | |
+| Attachments: add, save, remove | partial | files attached in the web app are listed but do not open, see below |
 | Share links: create, copy, list, turn off | done | |
 | Open a share link in the app | missing | opens in the browser |
 | Colleague keys, safety numbers, verified marks | done | |
@@ -45,7 +45,9 @@ self-hosted server or as a demo.
 
 - Messages from the core are English only. The window's texts are ready for translation; there
   are no translations yet.
-- An attachment sent by the web app has no checksum of its encrypted form, so that check is made
-  only when the checksum is there. Decryption still detects any change.
+- An attachment sent by the web app does not open here yet, as in KyNotes for Android. The app says
+  so and offers to remove it. Open it in the web app.
+- Somebody who can write to this device's data folder can put back an older copy of a sealed note
+  or of the key trust. That is not noticed. Changed and foreign records are.
 - Pictures in a "(conflicting copy)" belong to the original page and do not show in the copy.
 - A conflict another app left open on the server is not resolved here.

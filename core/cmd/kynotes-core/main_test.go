@@ -17,6 +17,7 @@ import (
 
 	"github.com/Busnes-app/kynotes-desktop/core/internal/account"
 	"github.com/Busnes-app/kynotes-desktop/core/internal/api"
+	"github.com/Busnes-app/kynotes-desktop/core/internal/brand"
 	"github.com/Busnes-app/kynotes-desktop/core/internal/engine"
 	"github.com/Busnes-app/kynotes-desktop/core/internal/teamkeys"
 )
@@ -47,6 +48,24 @@ func (o *output) lines() []string {
 	return strings.Split(strings.TrimSpace(o.String()), "\n")
 }
 
+// An address kept from an earlier start gets the same check as one that is typed.
+func TestAStoredKrotriAddressIsRefused(t *testing.T) {
+	id, domain := brand.ID, brand.Domain
+	brand.ID, brand.Domain = "krotri", "krotri.app"
+	defer func() { brand.ID, brand.Domain = id, domain }()
+	keep := &vault{items: map[string]string{}}
+	k := &account.Keeper{Vault: keep, Dir: t.TempDir()}
+	if err := k.Keep(engine.Account{Origin: "https://notes.krotri.app", UserID: "usr_1"}, api.Session{Cookie: "c"}); err != nil {
+		t.Fatal(err)
+	}
+	a := &app{out: json.NewEncoder(&output{}), keeper: &account.Keeper{Vault: keep, Dir: k.Dir}}
+	a.resume()
+	defer a.close()
+	if s := a.state(); s.SignedIn || s.Problem != api.ErrKrotriAddress.Error() {
+		t.Fatal(s)
+	}
+}
+
 // Signing out while the server is slow: every call of the account is answered before the sign-out
 // is, nothing of the account is said after it, and nothing is left or comes back on disk.
 func TestSignOutEndsWhatIsStillRunning(t *testing.T) {
@@ -71,7 +90,7 @@ func TestSignOutEndsWhatIsStillRunning(t *testing.T) {
 	out, dir := &output{}, t.TempDir()
 	a := &app{out: json.NewEncoder(out), keeper: &account.Keeper{Vault: &vault{items: map[string]string{}}, Dir: dir}}
 	who := engine.Account{Origin: srv.URL, UserID: "usr_1", Username: "ada", DeviceID: "dev_1", OrgID: "org_1", Private: private}
-	c, err := api.New(srv.URL, api.Session{Cookie: "c", CSRF: "c"})
+	c, err := api.NewSelfHosted(srv.URL, api.Session{Cookie: "c", CSRF: "c"})
 	if err != nil {
 		t.Fatal(err)
 	}

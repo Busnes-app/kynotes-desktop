@@ -250,11 +250,10 @@ func (e *Engine) OwnFingerprint() string {
 func (e *Engine) Verify(user, shown string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.trust.Pins[user] != shown || e.trust.Changed[user] != "" {
+	if shown == "" || e.trust.Pins[user] != shown || e.trust.Changed[user] != "" {
 		return errKeyMoved
 	}
-	e.trust.Verified[user] = shown
-	return e.saveTrust(e.trust)
+	return e.amendTrust(func(t *Trust) { t.Verified[user] = shown })
 }
 
 // TrustNewKey replaces a pin with the changed key the user looked at, if the server still shows it.
@@ -273,9 +272,13 @@ func (e *Engine) TrustNewKey(ctx context.Context, user, shown string) error {
 	if shown == "" || e.trust.Changed[user] != shown {
 		return errKeyMoved
 	}
-	e.trust.Pins[user] = shown
-	delete(e.trust.Changed, user)
-	delete(e.trust.Verified, user)
+	if err := e.amendTrust(func(t *Trust) {
+		t.Pins[user] = shown
+		delete(t.Changed, user)
+		delete(t.Verified, user)
+	}); err != nil {
+		return err
+	}
 	for _, b := range e.books { // read every notebook's keys again
 		b.keyed = time.Time{}
 	}
@@ -283,5 +286,5 @@ func (e *Engine) TrustNewKey(ctx context.Context, user, shown string) error {
 	case e.wake <- struct{}{}:
 	default:
 	}
-	return e.saveTrust(e.trust)
+	return nil
 }

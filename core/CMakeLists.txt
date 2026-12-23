@@ -20,4 +20,11 @@ if(BUILD_TESTING)
   add_test(NAME core COMMAND "${GO_EXECUTABLE}" test -timeout 3m ./... WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
   # The engine's tests talk to a fake server on 127.0.0.1, which only this tag allows.
   add_test(NAME core-loopback COMMAND "${GO_EXECUTABLE}" test -timeout 3m -tags kynotes_loopback ./internal/engine ./cmd/... ./internal/realserver WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+  # The program that gets installed says itself which tags it was built with.
+  add_test(NAME core-build-tags COMMAND "${GO_EXECUTABLE}" version -m "${KYNOTES_CORE}")
+  if(KYNOTES_LOOPBACK) # shows that the check would notice the tag
+    set_tests_properties(core-build-tags PROPERTIES PASS_REGULAR_EXPRESSION "-tags=kynotes_loopback")
+  else()
+    set_tests_properties(core-build-tags PROPERTIES FAIL_REGULAR_EXPRESSION "kynotes_loopback")
+  endif()
 endif()

@@ -5,6 +5,7 @@
 #include "Setup.h"
 
 #include <QClipboard>
+#include <QDir>
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QQmlApplicationEngine>
@@ -235,6 +236,32 @@ private Q_SLOTS:
         tell("become", u"charlie"_s);
         QTRY_VERIFY(has("Main", u"charlie notebook"_s));
         nothingOf(u"bravo"_s);
+    }
+    // The core opens no file whose checksum it does not know: nothing here offers to.
+    void aFileThatDoesNotOpenSaysWhy()
+    {
+        const auto shown = [&](const QString &text) {
+            return search(m_window->contentItem(), [&](QQuickItem *i) { return i->property("text").toString() == text && i->height() > 0; }) != nullptr;
+        };
+        QVERIFY(tapText(u"charlie page"_s));
+        QTRY_VERIFY(has("Editor", u"charlie"_s));
+        QVERIFY(tap("pageMenu"));
+        QVERIFY(tapText(u"Attachments"_s));
+        QVERIFY(tapText(u"charlie.png"_s));
+        QTRY_VERIFY(shown(u"Save to this device"_s) && shown(u"Show in the page"_s));
+        escape();
+        QVERIFY(tapText(u"charlie.jpg"_s));
+        QTRY_VERIFY(shown(u"Remove attachment"_s));
+        QVERIFY(!shown(u"Save to this device"_s) && !shown(u"Show in the page"_s));
+        QQuickItem *why = search(m_window->contentItem(), [](QQuickItem *i) { return i->property("text").toString().contains("does not open here yet"_L1); });
+        QVERIFY(why && !why->property("truncated").toBool());
+        if (const QString dir = qEnvironmentVariable("KYNOTES_SCREENS"); !dir.isEmpty()) {
+            for (const QSize size : {QSize(1280, 800), QSize(360, 720)}) {
+                m_window->resize(size);
+                QTest::qWait(400);
+                QVERIFY(QDir().mkpath(dir) && m_window->grabWindow().save(dir + u"/notes-files-%1.png"_s.arg(size.width())));
+            }
+        }
     }
     void cleanupTestCase()
     {

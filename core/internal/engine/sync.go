@@ -159,12 +159,8 @@ func (e *Engine) openBook(ctx context.Context, c api.Container, force bool) erro
 	if b.Unreadable == nil {
 		b.Unreadable = map[string]int64{}
 	}
-	known := e.trust.Containers[c.ID]
-	if known == nil {
-		known = &keyState{}
-		e.trust.Containers[c.ID] = known
-	}
-	before := *known
+	before := e.trust.state(c.ID)
+	known := before
 	if err := known.raise(c); err != nil {
 		b.ring = nil
 		e.mu.Unlock()
@@ -176,16 +172,13 @@ func (e *Engine) openBook(ctx context.Context, c api.Container, force bool) erro
 		return nil
 	}
 	if before.Shared != known.Shared || before.Generation != known.Generation {
-		if err := e.saveTrust(e.trust); err != nil {
+		if err := e.amendTrust(func(t *Trust) { t.Containers[c.ID] = &known }); err != nil {
 			e.mu.Unlock()
 			return err
 		}
 	}
-	pins := map[string]string{}
-	for k, v := range e.trust.Pins {
-		pins[k] = v
-	}
-	state := *known
+	pins := maps.Clone(e.trust.Pins)
+	state := e.trust.state(c.ID)
 	ring, role := b.ring, b.Role
 	e.mu.Unlock()
 
@@ -194,9 +187,11 @@ func (e *Engine) openBook(ctx context.Context, c api.Container, force bool) erro
 		var changed *KeyChangedError
 		if errors.As(err, &changed) {
 			e.mu.Lock()
-			e.trust.Changed[changed.UserID], e.trust.Names[changed.UserID] = changed.now, changed.Username
 			b.ring = nil
-			_ = e.saveTrust(e.trust)
+			// The pin stays. Should this not be stored, the next sync finds the same change again.
+			_ = e.amendTrust(func(t *Trust) {
+				t.Changed[changed.UserID], t.Names[changed.UserID] = changed.now, changed.Username
+			})
 			e.mu.Unlock()
 			return err
 		}
@@ -204,17 +199,18 @@ func (e *Engine) openBook(ctx context.Context, c api.Container, force bool) erro
 			return err
 		}
 		e.mu.Lock()
-		for id, name := range names {
-			if _, pinned := e.trust.Pins[id]; pinned {
-				e.trust.Names[id] = name
+		err = e.amendTrust(func(t *Trust) {
+			for id, name := range names {
+				if _, pinned := t.Pins[id]; pinned {
+					t.Names[id] = name
+				}
 			}
-		}
-		for _, m := range opened.fresh {
-			e.trust.Pins[m.UserID], e.trust.Names[m.UserID] = m.identity.PublicKey, m.Username
-		}
-		*known = opened.known
+			for _, m := range opened.fresh {
+				t.Pins[m.UserID], t.Names[m.UserID] = m.identity.PublicKey, m.Username
+			}
+			t.Containers[c.ID] = &opened.known
+		})
 		ring, role = opened.ring, r
-		err = e.saveTrust(e.trust)
 		e.mu.Unlock()
 		if err != nil {
 			return err
@@ -223,19 +219,20 @@ func (e *Engine) openBook(ctx context.Context, c api.Container, force bool) erro
 
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	upgraded := e.trust.state(c.ID).Objects == 2
 	next := book{Shared: c.SharedGeneration, Generation: c.KeyGeneration, ring: ring}
 	name, unnamed := b.Name, false
 	// Without the current generation's key nothing is decided about the name.
 	if c.MetaCiphertext != "" && next.readKey(c.KeyGeneration) != nil {
 		n, generation, marked := next.openName(c)
-		if generation != 0 && !marked && known.Objects == 2 {
+		if generation != 0 && !marked && upgraded {
 			return errOldName
 		}
-		if marked && known.Objects != 2 {
-			known.Objects = 2
-			if err := e.saveTrust(e.trust); err != nil {
+		if marked && !upgraded {
+			if err := e.amendTrust(func(t *Trust) { t.Containers[c.ID].Objects = 2 }); err != nil {
 				return err
 			}
+			upgraded = true
 		}
 		if generation == c.KeyGeneration {
 			name = n
@@ -243,7 +240,7 @@ func (e *Engine) openBook(ctx context.Context, c api.Container, force bool) erro
 			unnamed = generation == 0 || n != name
 		}
 	}
-	if known.Objects == 2 && !b.Migrated {
+	if upgraded && !b.Migrated {
 		// Pages read as v1 before the marker are read again under its rules.
 		b.Cursor = ""
 		for id, o := range e.objects {
@@ -255,7 +252,7 @@ func (e *Engine) openBook(ctx context.Context, c api.Container, force bool) erro
 	}
 	changed := b.Name != name || b.unnamed != unnamed || b.Role != role || b.keyed.IsZero()
 	b.unnamed = unnamed
-	b.Name, b.Role, b.Kind, b.MetaVersion, b.Migrated = name, role, c.Kind, c.MetaVersion, known.Objects == 2
+	b.Name, b.Role, b.Kind, b.MetaVersion, b.Migrated = name, role, c.Kind, c.MetaVersion, upgraded
 	b.Generation, b.Shared, b.ring = c.KeyGeneration, c.SharedGeneration, ring
 	if !fresh {
 		b.keyed = time.Now()

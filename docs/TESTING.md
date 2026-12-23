@@ -7,9 +7,10 @@ ctest --test-dir build --output-on-failure   # everything below but the real ser
 | Test | What it covers |
 | --- | --- |
 | `core` | server vectors, page round trips, storage, keyring, TLS floor, order keys, demo |
+| `core-build-tags` | the core that gets installed was built without the tag that allows plain HTTP |
 | `core-loopback` | the engine against a fake server: lost answers, conflicts, key changes, rollback, refusals before anything is sent; sign-out while calls are open |
 | `window` | the real window over the demo, off screen: typing, drawing, search, three sizes, touch targets |
-| `accounts` | the window over a core of the test's own: account A in every part of it, sign out, account B, answers that come late; nothing of A may be left |
+| `accounts` | the window over a core of the test's own: account A in every part of it, sign out, account B, answers that come late; nothing of A may be left; a file that does not open says why |
 | `metadata` | desktop file, metainfo, phone support, version |
 | `no-loopback-in-krotri` | CMake refuses plain HTTP in a krotri build |
 

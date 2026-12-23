@@ -15,14 +15,15 @@ Before editing a file, read each `AGENTS.md` between here and it.
 - **Wire formats belong to KyNotes-server.** `docs/PROTOCOL.md` says which files are copies and
   how to check them. Change the server first; then copy.
 - **Secrets live in the Secret Service**, service `com.kysecurity.notes`. Without one, session
-  and notes stay in memory and the window says so. Notes on disk are sealed.
+  and notes stay in memory and the window says so. Notes on disk are sealed; an older copy put
+  back by somebody who can write there is not noticed.
 - **Plain HTTP exists only for tests**, behind the Go tag `kynotes_loopback` and the CMake option
   `KYNOTES_LOOPBACK`. CMake refuses it in a krotri build.
 - **Hosted Krotri sign-in has no approved Linux design.** The krotri build says it is not
   available. It needs an owner decision before any code (`docs/PARITY.md`).
 - **Both brands sign in to self-hosted servers.** In a krotri build that is the second choice,
-  after Krotri Account. `signin.SelfHosted` refuses krotri.app and every name under it there,
-  before a password can be typed or anything is sent. The window shows the account's server next
+  after Krotri Account. `api.NewSelfHosted`, the only way to a client, refuses krotri.app and every
+  name under it there, before a password can be typed or anything is sent. The window shows the account's server next
   to its name, and with every question for its password.
 - **Brand is a build input** (`KY_BRAND`). Names come from `packaging/brand/*.json`, copies of
   ky-ui's brand files; colours in `app/src/Theme.cpp` are copies of its `themes.js`. The
