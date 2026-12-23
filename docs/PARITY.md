@@ -51,5 +51,10 @@ self-hosted server or as a demo.
   or of the key trust. That is not noticed. Changed and foreign records are.
 - When the Secret Service does not answer at sign-out, a stored sign-in stays in it. The app says so,
   does not use it again, and deletes it at a later start.
+- When neither the Secret Service nor the notes folder can be written at sign-out, nothing on the
+  device can prevent the stored sign-in from being read at a later start. The app ends the session on
+  the server first, says that the sign-out is not finished and keeps trying while it runs.
+- A server that says twice, a day apart, that a notebook is gone is believed, and the notebook is
+  erased from this device.
 - Pictures in a "(conflicting copy)" belong to the original page and do not show in the copy.
 - A conflict another app left open on the server is not resolved here.

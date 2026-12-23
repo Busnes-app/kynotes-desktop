@@ -8,9 +8,9 @@ ctest --test-dir build --output-on-failure   # everything below but the real ser
 | --- | --- |
 | `core` | server vectors, page round trips, storage, keyring, TLS floor, order keys, demo |
 | `core-build-tags` | the built core has no tag that allows plain HTTP; not in a test build, which cannot be installed |
-| `core-loopback` | what the client accepts in a test build; the engine against a fake server: lost answers, conflicts, key changes, rollback, refusals before anything is sent; sign-out while calls are open or the Secret Service fails |
-| `window` | the real window over the demo, off screen: typing, drawing, search, three sizes, touch targets |
-| `accounts` | the window over a core of the test's own: account A in every part of it, sign out, account B, answers that come late; nothing of A may be left; a file that does not open says why; what a sign-out could not delete is said on the first page |
+| `core-loopback` | what the client accepts in a test build; the engine against a fake server: lost answers, conflicts, key changes, rollback, refusals before anything is sent; missing notebooks; a process that ends at each write; sign-out while calls are open or the Secret Service fails; another key under the same name |
+| `window` | the real window over the demo, off screen: typing, also while blocks move, drawing, search, three sizes, touch targets |
+| `accounts` | the window over a core of the test's own: account A in every part of it, sign out, account B, answers that come late; nothing of A may be left; a file that does not open says why; what a sign-out could not delete is said on the first page; two accounts with one name; an unfinished sign-out; the question whose account it is |
 | `metadata` | desktop file, metainfo, phone support, version |
 | `no-loopback-in-krotri` | CMake refuses plain HTTP in a krotri build |
 | `loopback-only-in-tests` | CMake refuses it in every build type but `Debug` and in a Flatpak build; a test build works, and installing its core fails |
