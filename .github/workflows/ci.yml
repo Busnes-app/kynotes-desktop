@@ -84,4 +84,6 @@ jobs:
             --env=PATH=/usr/lib/sdk/golang/bin:/usr/bin --command=bash org.kde.Sdk//6.11 -euc '
               cmake -G Ninja -S . -B build -DKY_BRAND="$BRAND"
               cmake --build build
-              ctest --test-dir build --output-on-failure -j2'
+              ctest --test-dir build --output-on-failure -j2
+              cmake --install build --prefix "$PWD/build/installed"
+              scripts/check-core.sh build/installed/bin/kynotes-core'

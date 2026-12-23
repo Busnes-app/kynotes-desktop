@@ -1,0 +1,57 @@
+# cmake -DSOURCE=<repository> -DWORK=<folder> -P loopback.cmake
+# The switch for plain HTTP works in a test build, and in nothing that can be installed.
+foreach(_v FLATPAK_DEST FLATPAK_BUILDER_BUILDDIR CMAKE_BUILD_TYPE CMAKE_GENERATOR DESTDIR) # this may itself run in a Flatpak build
+  unset(ENV{${_v}})
+endforeach()
+file(REMOVE_RECURSE "${WORK}")
+
+# run(<what> <text that must be in the output of a failure, or "" for success> <command>...)
+function(run what refusal)
+  execute_process(COMMAND ${ARGN} RESULT_VARIABLE code OUTPUT_VARIABLE out ERROR_VARIABLE out)
+  string(REGEX REPLACE "[ \n]+" " " flat "${out}") # CMake wraps its messages
+  if(refusal STREQUAL "")
+    if(NOT code EQUAL 0)
+      message(FATAL_ERROR "${what} failed:\n${out}")
+    endif()
+  elseif(code EQUAL 0)
+    message(FATAL_ERROR "${what} was accepted")
+  else()
+    string(FIND "${flat}" "${refusal}" at)
+    if(at EQUAL -1)
+      message(FATAL_ERROR "${what} failed for another reason:\n${out}")
+    endif()
+  endif()
+  message(STATUS "${what}: as it should be")
+endfunction()
+
+set(ninja "${CMAKE_COMMAND}" -G Ninja -S "${SOURCE}" -DBUILD_TESTING=OFF)
+set(only "KYNOTES_LOOPBACK is for test builds only")
+foreach(type Release RelWithDebInfo MinSizeRel release Other)
+  run("The switch in a ${type} build" "${only}" ${ninja} -B "${WORK}/refused-${type}" -DKYNOTES_LOOPBACK=ON -DCMAKE_BUILD_TYPE=${type})
+endforeach()
+run("The switch without a build type" "${only}" ${ninja} -B "${WORK}/refused-default" -DKYNOTES_LOOPBACK=ON)
+run("The switch in a build of several types" "${only}"
+  "${CMAKE_COMMAND}" -G "Ninja Multi-Config" -S "${SOURCE}" -B "${WORK}/refused-multi" -DKYNOTES_LOOPBACK=ON -DCMAKE_BUILD_TYPE=Debug)
+run("The switch for /app" "${only}" ${ninja} -B "${WORK}/refused-app" -DKYNOTES_LOOPBACK=ON -DCMAKE_BUILD_TYPE=Debug -DCMAKE_INSTALL_PREFIX=/app)
+foreach(variable FLATPAK_DEST FLATPAK_BUILDER_BUILDDIR)
+  run("The switch with ${variable}" "${only}" "${CMAKE_COMMAND}" -E env ${variable}=/app
+    ${ninja} -B "${WORK}/refused-${variable}" -DKYNOTES_LOOPBACK=ON -DCMAKE_BUILD_TYPE=Debug)
+endforeach()
+
+set(refused "was built with KYNOTES_LOOPBACK")
+run("Configuring a test build" "" ${ninja} -B "${WORK}/test" -DKYNOTES_LOOPBACK=ON -DCMAKE_BUILD_TYPE=Debug)
+run("Building its core" "" "${CMAKE_COMMAND}" --build "${WORK}/test" --target kynotes-core)
+run("Switching the test build to Release" "${only}" "${CMAKE_COMMAND}" -DCMAKE_BUILD_TYPE=Release "${WORK}/test")
+run("Installing the test build" "${refused}" "${CMAKE_COMMAND}" --install "${WORK}/test" --prefix "${WORK}/installed")
+run("Installing one component of it" "${refused}" "${CMAKE_COMMAND}" --install "${WORK}/test" --prefix "${WORK}/installed" --component Unspecified)
+
+run("Configuring a release build" "" ${ninja} -B "${WORK}/release" -DCMAKE_BUILD_TYPE=Release)
+file(COPY "${WORK}/test/bin/kynotes-core" DESTINATION "${WORK}/release/bin")
+run("Installing a test core from a release build" "${refused}" "${CMAKE_COMMAND}" --install "${WORK}/release" --prefix "${WORK}/installed")
+if(EXISTS "${WORK}/installed")
+  message(FATAL_ERROR "A refused installation left files")
+endif()
+run("Building the release core" "" "${CMAKE_COMMAND}" --build "${WORK}/release" --target kynotes-core)
+run("Installing the release core" "" "${CMAKE_COMMAND}" --install "${WORK}/release/core" --prefix "${WORK}/installed")
+run("The installed core" "" "${SOURCE}/scripts/check-core.sh" "${WORK}/installed/bin/kynotes-core")
+file(REMOVE_RECURSE "${WORK}")

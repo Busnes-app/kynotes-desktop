@@ -20,10 +20,18 @@ set(KROTRI_DOMAIN "krotri.app" CACHE STRING "krotri.app or staging.krotri.app")
 if(NOT KROTRI_DOMAIN MATCHES "^(staging\\.)?krotri\\.app$")
   message(FATAL_ERROR "KROTRI_DOMAIN must be krotri.app or staging.krotri.app")
 endif()
-# Lets the core talk to http://127.0.0.1 for tests. Never in a krotri build.
+# Lets the core talk to http://127.0.0.1 for tests. Never in a krotri build, nor in one that is made to be
+# installed; core/CMakeLists.txt also refuses to install such a core, whatever the build type.
 option(KYNOTES_LOOPBACK "Accept a plain HTTP server on this machine (tests only)" OFF)
 if(KYNOTES_LOOPBACK AND KY_BRAND STREQUAL "krotri")
   message(FATAL_ERROR "KYNOTES_LOOPBACK is not available in a krotri build")
+endif()
+if(KYNOTES_LOOPBACK)
+  string(TOLOWER "${CMAKE_BUILD_TYPE}" _type)
+  if(NOT _type STREQUAL "debug" OR CMAKE_CONFIGURATION_TYPES OR CMAKE_INSTALL_PREFIX MATCHES "^/app(/|$)"
+      OR DEFINED ENV{FLATPAK_DEST} OR DEFINED ENV{FLATPAK_BUILDER_BUILDDIR})
+    message(FATAL_ERROR "KYNOTES_LOOPBACK is for test builds only: it needs -DCMAKE_BUILD_TYPE=Debug and is never part of a Flatpak")
+  endif()
 endif()
 
 add_compile_options(-Wall -Wextra -Wshadow -Wnon-virtual-dtor -Woverloaded-virtual -fstack-protector-strong -fno-common)
