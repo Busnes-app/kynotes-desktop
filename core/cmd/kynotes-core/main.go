@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -54,7 +55,7 @@ type params struct {
 	ID       string   `json:"id"`
 	Name     string   `json:"name"`
 	Color    string   `json:"color"`
-	How      string   `json:"how"`
+	How      string   `json:"how"` // shiftPage: up, down, in, out; signIn: mine, erase
 	Delta    int      `json:"delta"`
 	Days     int      `json:"days"`
 	File     string   `json:"file"`
@@ -80,6 +81,8 @@ type State struct {
 	Origin     string         `json:"origin"`
 	Persistent bool           `json:"persistent"` // survives a restart
 	Problem    string         `json:"problem"`
+	Session    int64          `json:"session"`    // changes with the person; 0 is nobody
+	Unfinished bool           `json:"unfinished"` // a sign-out is not finished; nobody can sign in
 	Own        string         `json:"ownFingerprint"`
 	Status     *engine.Status `json:"status,omitempty"`
 }
@@ -100,7 +103,27 @@ type app struct {
 	stop    context.CancelFunc
 	running sync.WaitGroup // everything that uses the engine: its sync and the calls in progress
 	problem string
+	opened  int64   // how often another person's notes, or the demo's, were opened
+	person  string  // whose they were (personOf)
+	ending  *ending // a sign-out that left something behind
+	trying  bool    // it is being tried again
+	asked   string  // who the person was last asked about (admit)
 }
+
+// ending is a sign-out that could not delete everything. It is tried again while the app runs.
+type ending struct {
+	client *api.Client // while the server has not ended the session
+	err    error
+	text   string
+}
+
+// personOf tells accounts apart by their encryption key. Names and IDs are what a server says.
+func personOf(a engine.Account) string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s\n%s\n%s\n%x", a.Origin, a.UserID, a.DeviceID, a.Private))
+	return string(sum[:])
+}
+
+func (n *ending) unfinished() bool { return n != nil && errors.Is(n.err, account.ErrMayReturn) }
 
 func main() {
 	dir := flag.String("data", "", "directory for this account's sealed notes")
@@ -195,7 +218,10 @@ func (a *app) answer(ctx context.Context, q request) {
 	if err != nil {
 		f := &failure{Message: err.Error()}
 		var refusal *api.Error
+		var who *stranger
 		switch {
+		case errors.As(err, &who):
+			f.Code = who.code
 		case errors.Is(err, engine.StepUpNeeded):
 			f.Code = "password"
 		case errors.Is(err, engine.ErrGone):
@@ -216,8 +242,13 @@ func (a *app) state() State {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	s := State{Brand: brand.ID, Name: brand.Name(), Hosted: brand.HostedOrigin() != "", Version: brand.Version,
-		SignedIn: a.engine != nil && !a.demo, Demo: a.demo, Persistent: a.keeper.Persistent() && !a.demo, Problem: a.problem}
+		SignedIn: a.engine != nil && !a.demo, Demo: a.demo, Persistent: a.keeper.Persistent() && !a.demo, Problem: a.problem,
+		Unfinished: a.ending.unfinished()}
+	if a.ending != nil {
+		s.Problem = a.ending.text
+	}
 	if a.engine != nil {
+		s.Session = a.opened
 		s.Username, s.Origin, s.Own = a.account.Username, a.account.Origin, a.engine.OwnFingerprint()
 		st := a.engine.Status()
 		s.Status = &st
@@ -230,10 +261,13 @@ func (a *app) resume() {
 	acc, session, err := a.keeper.Load()
 	switch {
 	case errors.Is(err, account.ErrLeftBehind):
-		a.problem = "You signed out earlier, but your system's password store may still hold that sign-in. It is not used, and this app tries to delete it at every start. If the store does not answer and you sign in now, you stay signed in only until you close the app."
+		a.leave(&ending{err: err, text: "You signed out earlier, but your system's password store may still hold that sign-in. It is not used, and this app keeps trying to delete it. If the store does not answer and you sign in now, you stay signed in only until you close the app."})
 		fmt.Fprintln(os.Stderr, "kynotes-core: Secret Service: the item of an ended sign-in could not be deleted")
+	case errors.Is(err, account.ErrNoNotes):
+		a.problem = "A saved sign-in was found, but none of its notes, as after a sign-out that could not finish. It was not opened."
+		fmt.Fprintln(os.Stderr, "kynotes-core: Secret Service: an item without notes was not opened; a sign-out may not have finished")
 	case err != nil:
-		a.problem = "Your system's password store did not answer, so a saved sign-in cannot be opened. If you sign in now, you stay signed in only until you close the app."
+		a.problem = "Your system's password store did not answer, so a saved sign-in cannot be opened, and it is not known whether an earlier sign-out was finished. If you sign in now, you stay signed in only until you close the app."
 		fmt.Fprintln(os.Stderr, "kynotes-core: Secret Service:", err)
 	case acc != nil:
 		c, err := api.NewSelfHosted(acc.Origin, session)
@@ -259,6 +293,10 @@ func (a *app) open(acc engine.Account, c *api.Client) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	a.mu.Lock()
 	a.engine, a.account, a.client, a.demo, a.life, a.stop, a.problem = e, acc, c, false, ctx, cancel, ""
+	if who := personOf(acc); a.person != who {
+		a.person = who
+		a.opened++
+	}
 	if !a.keeper.Persistent() {
 		a.problem = "Your system has no password store running, so nothing is saved on this device. You will have to sign in again after closing the app, and changes that have not synced by then are lost."
 	}
@@ -303,7 +341,55 @@ func (a *app) enter(ctx context.Context) *session {
 	return &session{ctx, a.engine, a.client, a.account.Username, func() { unhook(); cancel(); a.running.Done() }}
 }
 
+// stranger is an account that signed in while this device holds one it cannot be shown to be. Nothing
+// was opened, and the person decides what happens.
+type stranger struct{ code, text string }
+
+func (s *stranger) Error() string { return s.text }
+
+// admit decides whether got may use what this device holds. The server says whose address and user ID
+// it is, so neither counts: the encryption key does, which the password has just opened.
+//
+// After an account's key was replaced, the honest owner has another key too, and no answer of the
+// server tells the two apart. So the person is asked, and until they answer, the notes and unsent
+// edits stay sealed as they are. An answer counts only for the key the question was about.
+func (a *app) admit(ctx context.Context, got engine.Account, how string) (adopt bool, err error) {
+	kin := a.keeper.Relate(got)
+	if kin == account.Nobody || kin == account.Same {
+		return false, nil
+	}
+	answered := a.asked == personOf(got)
+	a.asked = personOf(got)
+	switch {
+	case answered && how == "mine" && kin == account.Rekeyed:
+		return true, nil
+	case answered && how == "erase":
+		if a.keeper.Holding() {
+			if err := a.signOut(ctx); err != nil {
+				return false, err
+			}
+		}
+		if kin == account.Rekeyed {
+			if err := a.keeper.ForgetTrust(got); err != nil {
+				return false, err
+			}
+		}
+		if kin = a.keeper.Relate(got); kin == account.Nobody {
+			return false, nil
+		}
+	}
+	if kin == account.Rekeyed {
+		return false, &stranger{"identity", "This account now has another encryption key than the one used on this device. That happens when your key was replaced, or when this is another person's account. Nothing was opened."}
+	}
+	return false, &stranger{"other", "This device still holds another account. Nothing was opened."}
+}
+
 func (a *app) signIn(ctx context.Context, p params) error {
+	if a.unfinished() { // before a password is sent anywhere
+		if err := a.signOut(ctx); a.unfinished() {
+			return err
+		}
+	}
 	var method signin.Method = signin.Password{Origin: p.Origin, Username: p.Username, Password: p.Password}
 	if brand.HostedOrigin() != "" && p.Origin == "" {
 		method = signin.Hosted{}
@@ -312,24 +398,27 @@ func (a *app) signIn(ctx context.Context, p params) error {
 	if err != nil {
 		return err
 	}
-	a.mu.Lock()
-	other := a.engine != nil && !a.demo && (a.account.UserID != got.Account.UserID || a.account.Origin != got.Account.Origin)
-	a.mu.Unlock()
-	if other {
+	adopt, err := a.admit(ctx, got.Account, p.How)
+	if err != nil {
 		_ = got.Client.Logout(ctx)
-		return errors.New("Another account is signed in here. Sign it out first.")
+		return err
 	}
-	return a.start(ctx, got.Account, got.Client)
+	a.asked = ""
+	return a.start(ctx, got.Account, got.Client, adopt)
 }
 
 // start keeps a new sign-in and opens it.
-func (a *app) start(ctx context.Context, acc engine.Account, c *api.Client) error {
+func (a *app) start(ctx context.Context, acc engine.Account, c *api.Client, adopt bool) error {
 	a.close()
-	known := a.keeper.Holds(acc)
-	if err := a.keeper.Keep(acc, c.Session()); err != nil {
+	known, keep := a.keeper.Relate(acc) == account.Same, a.keeper.Keep
+	if adopt {
+		known, keep = true, a.keeper.Adopt
+	}
+	if err := keep(acc, c.Session()); err != nil {
 		_ = c.Logout(ctx) // nobody holds this session any more
 		return err
 	}
+	a.settle(nil)
 	err := a.open(acc, c)
 	if err != nil && !known { // a sign-in that failed must not come back at the next start
 		_ = c.Logout(ctx)
@@ -338,27 +427,105 @@ func (a *app) start(ctx context.Context, acc engine.Account, c *api.Client) erro
 	return err
 }
 
+// signOut ends the session on the server first, because an ended session is worth nothing to whoever
+// finds it later, and then deletes it here. Asked again, it goes on with what is left.
 func (a *app) signOut(ctx context.Context) error {
 	a.mu.Lock()
 	c, demo := a.client, a.demo
+	if a.engine == nil && a.ending != nil {
+		c = a.ending.client
+	}
 	a.mu.Unlock()
 	a.close()
 	if demo {
 		return nil
 	}
+	return a.erase(ctx, c)
+}
+
+func (a *app) erase(ctx context.Context, c *api.Client) error {
 	if c != nil {
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		_ = c.Logout(ctx) // offline: the session ends by itself on the server
+		origin, session := c.Origin(), c.Session()
+		err := c.Logout(ctx) // after this c has no session, whatever the server said
+		c = nil
+		if err != nil && api.Status(err) != http.StatusUnauthorized {
+			c, _ = api.NewSelfHosted(origin, session) // to ask once more
+		}
 	}
-	if err := a.keeper.Forget(); err != nil {
-		a.mu.Lock()
+	err := a.keeper.Forget()
+	switch {
+	case err == nil:
+		a.settle(nil)
+		return nil
+	case errors.Is(err, account.ErrMayReturn):
+		err = fmt.Errorf("You are not completely signed out. %w This app keeps trying while it is open. If you close it before that worked, the next start may open this account again.", err)
+		if c != nil {
+			err = fmt.Errorf("%w The server has not confirmed the end of the session either.", err)
+		}
+	default:
 		err = fmt.Errorf("You are signed out, but not everything could be deleted. %w", err)
-		a.problem = err.Error()
-		a.mu.Unlock()
-		return err
 	}
-	return nil
+	a.leave(&ending{client: c, err: err, text: err.Error()})
+	return err
+}
+
+func (a *app) unfinished() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.ending.unfinished()
+}
+
+func (a *app) settle(n *ending) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.ending = n
+}
+
+// retryAfter is the first pause before a sign-out is tried again; each one is twice as long, up to
+// ten minutes, because the password store may ask the person something every time.
+var retryAfter = 15 * time.Second
+
+// leave remembers what a sign-out left behind and goes on trying while the app runs.
+func (a *app) leave(n *ending) {
+	a.settle(n)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.trying {
+		return
+	}
+	a.trying = true
+	go func() {
+		for wait := retryAfter; ; wait = min(2*wait, 10*time.Minute) {
+			time.Sleep(wait)
+			if !a.retry() {
+				return
+			}
+		}
+	}()
+}
+
+// retry reports whether something is still left.
+func (a *app) retry() bool {
+	a.turn.Lock()
+	defer a.turn.Unlock()
+	a.mu.Lock()
+	before := a.ending
+	a.trying = before != nil
+	a.mu.Unlock()
+	if before == nil {
+		return false
+	}
+	_ = a.erase(context.Background(), before.client)
+	a.mu.Lock()
+	after := a.ending
+	a.trying = after != nil
+	a.mu.Unlock()
+	if after == nil || after.text != before.text {
+		a.send(response{Event: &engine.Event{Kind: "session"}})
+	}
+	return after != nil
 }
 
 func (a *app) startDemo() error {
@@ -373,6 +540,8 @@ func (a *app) startDemo() error {
 	}
 	a.engine, a.demo, a.account = e, true, engine.Account{Username: engine.DemoUser}
 	a.life, a.stop = context.WithCancel(context.Background())
+	a.person = ""
+	a.opened++
 	return nil
 }
 

@@ -19,7 +19,6 @@ import (
 	"github.com/Busnes-app/kynotes-desktop/core/internal/api"
 	"github.com/Busnes-app/kynotes-desktop/core/internal/doc"
 	"github.com/Busnes-app/kynotes-desktop/core/internal/notecrypto"
-	"github.com/Busnes-app/kynotes-desktop/core/internal/store"
 	"github.com/Busnes-app/kynotes-desktop/core/internal/teamkeys"
 )
 
@@ -54,17 +53,25 @@ type Event struct {
 type Options struct {
 	Client    *api.Client
 	Account   Account
-	Store     *store.Store
+	Store     Records
 	Trust     *Trust
 	SaveTrust func(*Trust) error
 	Notify    func(Event)
+}
+
+// Records are this account's sealed records on disk (package store).
+type Records interface {
+	Get(record string, v any) (bool, error)
+	Put(record string, v any) error
+	Delete(record string) error
+	List(prefix string) ([]string, error)
 }
 
 type Engine struct {
 	api       *api.Client
 	me        Account
 	public    []byte
-	st        *store.Store
+	st        Records
 	saveTrust func(*Trust) error
 	notify    func(Event)
 
@@ -99,13 +106,16 @@ type book struct {
 	Shared      int64            `json:"shared"`
 	Migrated    bool             `json:"migrated"`
 	Cursor      string           `json:"cursor"`
-	Unreadable  map[string]int64 `json:"unreadable"` // object ID → change sequence
+	Unreadable  map[string]int64 `json:"unreadable"`          // object ID → change sequence
+	Gone        bool             `json:"gone,omitempty"`      // not listed any more: only pages with unsent edits show
+	Asked       time.Time        `json:"asked,omitzero"`      // when the server first said that it is lost (askAbout)
+	Confirmed   bool             `json:"confirmed,omitempty"` // and said so again: erased once it holds no unsent edits
 
 	ring    map[int64][]byte
 	keyed   time.Time // when ring was read
 	problem string
-	unnamed bool // the server's copy of the name does not open; Name is the last one that did
-	gone    bool // no longer listed; kept because it holds unsent edits
+	unnamed bool      // the server's copy of the name does not open; Name is the last one that did
+	asking  time.Time // when the server was last asked about a notebook it does not list
 }
 
 // object is the server's copy of a page, section or group.
@@ -292,7 +302,8 @@ func (i *Item) text() string {
 	return *i.plain
 }
 
-// item returns one object with the unsent edit over it, or nil.
+// item returns one object with the unsent edit over it, or nil. Of a notebook that is gone only the
+// unsent edits are there.
 func (e *Engine) item(id string) *Item {
 	id = e.real(id)
 	if ed := e.edits[id]; ed != nil {
@@ -314,6 +325,9 @@ func (e *Engine) item(id string) *Item {
 	}
 	o := e.objects[id]
 	if o == nil {
+		return nil
+	}
+	if b := e.books[o.Container]; b != nil && b.Gone {
 		return nil
 	}
 	if o.item == nil {
@@ -376,7 +390,7 @@ func levels(pages []*Item) []int {
 }
 
 func (b *book) canWrite() bool {
-	return !b.gone && (b.Role == "owner" || b.Role == "admin" || b.Role == "editor")
+	return !b.Gone && (b.Role == "owner" || b.Role == "admin" || b.Role == "editor")
 }
 
 // writeKey is the current generation's key; the server takes nothing sealed under another.

@@ -50,11 +50,13 @@ Rectangle {
             }
         }
     }
-    function on(op) { editor.structure({ op: op, path: now.b_path, end: now.input.cursorPosition }) }
+    // now is read when it is this edit's turn: blocks may be moving when the menu is used.
+    function on(op) { editor.later(() => { if (now) editor.structure({ op: op, path: now.b_path, end: now.input.cursorPosition }) }) }
+    function add(type) { editor.later(() => editor.structure(now ? { op: "insert", path: now.b_path, type: type } : { op: "append", type: type })) }
     AppMenu {
         id: blocks
-        AppMenuItem { text: root.now ? i18n("Add text below") : i18n("Add text at the end"); glyph: "plus"; onTriggered: root.editor.structure(root.now ? { op: "insert", path: root.now.b_path, type: "paragraph" } : { op: "append", type: "paragraph" }) }
-        AppMenuItem { text: i18n("Add divider below"); glyph: "divider"; enabled: root.now !== null; onTriggered: root.editor.structure({ op: "insert", path: root.now.b_path, type: "divider" }) }
+        AppMenuItem { text: root.now ? i18n("Add text below") : i18n("Add text at the end"); glyph: "plus"; onTriggered: root.add("paragraph") }
+        AppMenuItem { text: i18n("Add divider below"); glyph: "divider"; enabled: root.now !== null; onTriggered: root.add("divider") }
         AppMenuItem { text: i18n("Move block up"); glyph: "up"; enabled: root.now !== null; onTriggered: root.on("up") }
         AppMenuItem { text: i18n("Move block down"); glyph: "down"; enabled: root.now !== null; onTriggered: root.on("down") }
         AppMenuItem { text: i18n("Indent"); glyph: "indent"; enabled: root.now !== null; onTriggered: root.on("indent") }

@@ -11,26 +11,45 @@ Rectangle {
     property Item current: null // the BlockRow last worked in
     property bool drawing: false
     property int seq: 0 // only the answer to the newest question is shown
-    property bool waiting: false // for the answer to structure()
-    property string typed // meanwhile
+    property bool waiting: false // for the answer to structure(): blocks are moving, the keyboard is held
+    property bool expecting: false // a new page is on its way, and its title will take the keyboard
+    property bool showing: false // an answer: the cursor moves by itself
+    property int since: 0 // answers to questions up to this one are about another page
+    property var aim: null // where the newest answer that was not shown wanted the cursor
     property bool naming: false // put the cursor in the title once the page is here
     readonly property bool canWrite: page !== null && page.canWrite
     readonly property bool formatting: canWrite && !drawing
     color: Theme.panel
 
     BlockModel { id: blockModel }
+    // Let go only after the page shows the answer.
+    InputHold { id: hold; holding: false }
+    function settle() { hold.holding = waiting || expecting }
+    onWaitingChanged: if (waiting) settle()
+    onExpectingChanged: if (expecting) settle()
 
+    // The page closes once what was typed on it is on it.
     function clear() {
+        if (waiting)
+            hold.later(clearNow)
+        else
+            clearNow()
+    }
+    function clearNow() {
         saveTitle()
         seq++
         pageId = ""
         page = null
         current = null
-        drawing = waiting = naming = false
-        typed = title.text = ""
+        aim = null
+        drawing = waiting = naming = expecting = false
+        title.text = ""
         blockModel.replace([])
+        settle()
     }
     function forget() {
+        hold.clear()
+        waiting = false
         titleTimer.stop()
         title.dirty = false // there is no account left to save it to
         clear()
@@ -40,9 +59,16 @@ Rectangle {
     }
     function load(id, toName) {
         const fresh = id !== pageId
-        if (!fresh && waiting)
-            return // the answer on its way shows the same page
+        if (waiting) {
+            if (fresh)
+                hold.later(() => load(id, toName))
+            return // or the answer on its way shows the same page
+        }
         if (fresh) {
+            aim = null
+            since = seq
+            if (toName !== true)
+                expecting = false
             saveTitle()
             current = null
             page = null // read-only until the new page is here
@@ -55,49 +81,81 @@ Rectangle {
     function arrived() {
         drawing = page.view.strokes.length > 0
         list.contentY = list.originY
-        if (naming)
+        if (naming) {
             title.forceActiveFocus()
-        else
+            expecting = false
+        } else
             root.forceActiveFocus() // not a cursor left from the page before
         naming = false
     }
     function ask(method, params) {
         const mine = ++seq
         Core.call(method, params, (p, error) => {
-            if (mine === seq)
-                waiting = false
+            const last = mine === seq
             if (error) {
-                typed = ""
-                if (error.code === "gone" && method === "openPage")
-                    app.closePage()
-                else
+                if (error.code !== "gone" || method !== "openPage")
                     app.fail(error)
-                if (method !== "openPage" && pageId !== "")
-                    load(pageId) // show what the page really holds
+                if (method !== "openPage" && pageId !== "") {
+                    ask("openPage", { id: pageId }) // show what the page really holds
+                } else if (last) { // no page to type on
+                    hold.clear()
+                    waiting = expecting = false
+                    settle()
+                    if (error.code === "gone")
+                        app.closePage()
+                }
                 return
             }
-            if (mine !== seq)
+            if (p.focus && p.focus.path && mine > since)
+                aim = p.focus
+            if (!last)
                 return
             const first = page === null
             show(p)
             if (first)
                 arrived()
+            waiting = false
+            settle()
         })
     }
     function show(p) {
+        showing = true
         const canvas = p.view
         page = p
         if (!title.dirty && title.text !== p.title)
             title.text = p.title
         blockModel.replace(canvas.blocks)
-        if (p.focus && p.focus.path)
-            focusBlock(p.focus.path, p.focus.offset)
-        if (typed !== "") {
-            const letters = typed
-            typed = ""
-            if (current)
-                current.input.insert(current.input.cursorPosition, letters)
+        for (let i = 0; i < blockModel.count; i++) {
+            const row = list.itemAtIndex(i)
+            if (row)
+                row.sync()
         }
+        if (aim)
+            focusBlock(aim.path, aim.offset)
+        aim = null
+        showing = false
+    }
+    // A change to a block's text that did not come from the keyboard while blocks were moving: old
+    // is the text it was made in, from..to what it replaced. The block may be split now, or joined to
+    // the one above, where the cursor is.
+    function put(item, old, from, to, text) {
+        const at = current ? blockModel.find(current.b_path) : 0
+        for (const row of [item ? blockModel.find(item.b_path) : -1, at, at - 1, at + 1]) {
+            const now = blockModel.get(row).text
+            if (now === undefined || !blockModel.get(row).editable)
+                continue
+            const shift = old.startsWith(now) ? 0 : now.length - old.length
+            const joined = now.endsWith(old), tail = old.endsWith(now)
+            if (shift !== 0 && !joined && !tail || from + shift < 0 || to + shift > now.length)
+                continue
+            focusBlock(blockModel.get(row).path, from + shift)
+            const input = list.itemAtIndex(row).input
+            input.select(from + shift, to + shift)
+            input.remove(from + shift, to + shift)
+            input.insert(from + shift, text)
+            return
+        }
+        app.say(i18n("The page changed at that moment. Do that once more."))
     }
     function focusBlock(path, offset) {
         const row = blockModel.find(path)
@@ -110,15 +168,19 @@ Rectangle {
             item.focusAt(offset)
     }
 
-    // Edits. apply() is for typing and never waits; structure() moves blocks about.
+    // Edits. apply() is for typing and never waits. structure() moves blocks about; until they are in
+    // their new places nothing can name one, so buttons say what they do through later().
     function apply(edit) { ask("edit", { id: pageId, edit: edit }) }
     function structure(edit) {
-        if (waiting)
+        if (waiting) {
+            later(() => structure(edit))
             return
+        }
         waiting = true
         apply(edit)
     }
-    function undo(redo) { ask(redo ? "redo" : "undo", { id: pageId }) }
+    function later(step) { hold.later(step) }
+    function undo(redo) { later(() => ask(redo ? "redo" : "undo", { id: pageId })) }
     function selected() {
         if (!current || !current.b_editable) {
             app.say(i18n("Tap the text you want to format first."))
@@ -140,20 +202,26 @@ Rectangle {
         return current.b_spans.some(s => s[style] && s.start <= at && s.end >= Math.min(end, current.input.length))
     }
     function style(name) {
-        const s = selected()
-        if (s)
-            apply({ op: "style", path: s.path, start: s.start, end: s.end, style: name, on: !has(name) })
+        later(() => {
+            const s = selected()
+            if (s)
+                apply({ op: "style", path: s.path, start: s.start, end: s.end, style: name, on: !has(name) })
+        })
     }
     function link() {
-        const s = selected()
-        if (s)
-            links.ask(s, has("href") ? current.b_spans.find(x => x.href && x.start <= s.start).href : "")
+        later(() => {
+            const s = selected()
+            if (s)
+                links.ask(s, has("href") ? current.b_spans.find(x => x.href && x.start <= s.start).href : "")
+        })
     }
     function setType(type, level) {
-        if (current && current.b_editable)
-            structure({ op: "type", path: current.b_path, type: type, level: level || 0 })
-        else
-            structure({ op: "append", type: type, level: level || 0 })
+        later(() => {
+            if (current && current.b_editable)
+                structure({ op: "type", path: current.b_path, type: type, level: level || 0 })
+            else
+                structure({ op: "append", type: type, level: level || 0 })
+        })
     }
     function step(delta) {
         for (let row = blockModel.find(current.b_path) + delta; row >= 0 && row < blockModel.count; row += delta) {
@@ -292,13 +360,13 @@ Rectangle {
             height: Math.max(120, list.height * 0.4)
             TapHandler {
                 enabled: root.canWrite
-                onTapped: {
+                onTapped: root.later(() => {
                     const last = blockModel.get(blockModel.count - 1)
                     if (last.editable && last.type === "paragraph")
                         root.focusBlock(last.path, 1e9)
                     else
                         root.structure({ op: "append", type: "paragraph" })
-                }
+                })
             }
         }
     }
