@@ -9,6 +9,8 @@ First version, 0.1.0.
   self-hosted server" and does not take krotri.app addresses there. Signing in with a Krotri
   Account is not available yet.
 - The server of the account shows next to its name.
+- Signing out says so when the password store did not delete the sign-in. The app then does not use it
+  again, and deletes it once the store answers.
 - Signing out also clears a link or text copied from the app from the clipboard.
 - A notebook whose current key this device does not have is read only, and says so.
 - An offline demo.

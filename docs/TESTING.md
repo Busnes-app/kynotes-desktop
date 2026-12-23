@@ -7,12 +7,13 @@ ctest --test-dir build --output-on-failure   # everything below but the real ser
 | Test | What it covers |
 | --- | --- |
 | `core` | server vectors, page round trips, storage, keyring, TLS floor, order keys, demo |
-| `core-build-tags` | the core that gets installed was built without the tag that allows plain HTTP |
-| `core-loopback` | the engine against a fake server: lost answers, conflicts, key changes, rollback, refusals before anything is sent; sign-out while calls are open |
+| `core-build-tags` | the built core has no tag that allows plain HTTP; not in a test build, which cannot be installed |
+| `core-loopback` | what the client accepts in a test build; the engine against a fake server: lost answers, conflicts, key changes, rollback, refusals before anything is sent; sign-out while calls are open or the Secret Service fails |
 | `window` | the real window over the demo, off screen: typing, drawing, search, three sizes, touch targets |
 | `accounts` | the window over a core of the test's own: account A in every part of it, sign out, account B, answers that come late; nothing of A may be left; a file that does not open says why |
 | `metadata` | desktop file, metainfo, phone support, version |
 | `no-loopback-in-krotri` | CMake refuses plain HTTP in a krotri build |
+| `loopback-only-in-tests` | CMake refuses it in every build type but `Debug` and in a Flatpak build; a test build works, and installing its core fails |
 
 `qmllint`: `cmake --build build --target kynotesapp_qmllint`. It reports `i18n` as unqualified
 because Ki18n sets it on the engine; other warnings need a fix or a reason.
@@ -37,11 +38,12 @@ Everything runs twice, side by side, each time with its own server:
   krotri.app addresses.
 
 To have the window sign in, write a page and sign out as well, set `KYNOTES_WINDOW_TEST` to the
-`bin/window_test` of a ky build with `-DKYNOTES_LOOPBACK=ON`, and `KYNOTES_WINDOW_TEST_KROTRI` to
-that of a plain krotri build.
+`bin/window_test` of a ky build with `-DCMAKE_BUILD_TYPE=Debug -DKYNOTES_LOOPBACK=ON`, and
+`KYNOTES_WINDOW_TEST_KROTRI` to that of a plain krotri build.
 
-To use the window with such a server, build it with `-DKYNOTES_LOOPBACK=ON` and sign in to
-`http://127.0.0.1:<port>`. CMake refuses that option for the krotri brand.
+To use the window with such a server, build it with the same two options, run
+`build/bin/kynotes` and sign in to `http://127.0.0.1:<port>`. Such a build cannot be installed:
+`cmake --install` and `scripts/flatpak.sh` run `scripts/check-core.sh`, which refuses its core.
 
 ## Screenshots
 

@@ -12,8 +12,8 @@ This is pre-release software. No version has been published yet.
 - Works offline. Changes are kept on the device and sent when the server is back. If two devices
   change the same text, both versions are kept.
 - Search on the device, encrypted attachments, encrypted share links, ink by pen, finger or mouse.
-- Keys and session in the Secret Service (KWallet, GNOME Keyring). Without one, nothing is written
-  to disk and the app says so.
+- Keys and session in the Secret Service (KWallet, GNOME Keyring). Without one, nothing of
+  the account is written to disk and the app says so.
 
 Both apps sign in to a KyNotes server you run, with a password. **Krotri Notes cannot sign in with
 a Krotri Account yet**: how the encryption keys reach a Linux app from there is not decided. Both

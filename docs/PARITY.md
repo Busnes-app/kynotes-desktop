@@ -49,5 +49,7 @@ self-hosted server or as a demo.
   so and offers to remove it. Open it in the web app.
 - Somebody who can write to this device's data folder can put back an older copy of a sealed note
   or of the key trust. That is not noticed. Changed and foreign records are.
+- When the Secret Service does not answer at sign-out, a stored sign-in stays in it. The app says so,
+  does not use it again, and deletes it at a later start.
 - Pictures in a "(conflicting copy)" belong to the original page and do not show in the copy.
 - A conflict another app left open on the server is not resolved here.

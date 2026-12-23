@@ -21,5 +21,6 @@ else
 fi
 # shellcheck disable=SC2086 # the command is words
 $builder --user --force-clean --disable-rofiles-fuse --jobs="${JOBS:-6}" --state-dir="$work/state" --repo="$work/repo-$brand" "$work/build-$brand" "$manifest"
+"$root/scripts/check-core.sh" "$work/build-$brand/files/bin/kynotes-core"
 flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo "$work/repo-$brand" "$out" com.kysecurity.notes
 sha256sum "$out"
