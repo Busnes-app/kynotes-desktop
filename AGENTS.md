@@ -16,8 +16,8 @@ Before editing a file, read each `AGENTS.md` between here and it.
   how to check them. Change the server first; then copy.
 - **Secrets live in the Secret Service**, service `com.kysecurity.notes`. Without one, session
   and notes stay in memory and the window says so. A sign-out that cannot delete its item there
-  says so and leaves the empty file `signed-out`; that item is never used again. Notes on disk are sealed; an older copy put
-  back by somebody who can write there is not noticed.
+  says so and leaves the empty file `signed-out`; that item is never used again. Notes on
+  disk are sealed; an older copy put back by somebody who can write there is not noticed.
 - **Plain HTTP exists only for tests**, behind the Go tag `kynotes_loopback` and the CMake option
   `KYNOTES_LOOPBACK`. CMake takes the option only in a `Debug` build of the ky brand, never for a
   Flatpak. `scripts/check-core.sh` keeps a core with the tag from being installed or bundled.
