@@ -300,7 +300,7 @@ func (d *device) signIn(origin string) {
 // choosePassword does what the web app does at a first sign-in.
 func choosePassword(t *testing.T, origin string) {
 	t.Helper()
-	c, err := api.New(origin, api.Session{})
+	c, err := api.NewSelfHosted(origin, api.Session{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -562,6 +562,15 @@ func against(t *testing.T, bin string, krotri bool) {
 			if err != nil {
 				t.Error(err)
 			}
+		}
+		// These devices have no Secret Service, so the account, its keys and its notes are in memory only.
+		for _, d := range []*device{a, b} {
+			_ = filepath.WalkDir(d.dir, func(path string, e os.DirEntry, err error) error {
+				if err != nil || !e.IsDir() {
+					t.Error(d.name, "wrote to disk:", path, err)
+				}
+				return nil
+			})
 		}
 	})
 

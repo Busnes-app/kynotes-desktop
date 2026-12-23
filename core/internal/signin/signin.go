@@ -52,11 +52,7 @@ func (p Password) SignIn(ctx context.Context) (Result, error) {
 	if p.Username == "" || p.Password == "" {
 		return Result{}, errors.New("Enter your username and password.")
 	}
-	origin, err := SelfHosted(p.Origin)
-	if err != nil {
-		return Result{}, err
-	}
-	c, err := api.New(origin, api.Session{})
+	c, err := api.NewSelfHosted(p.Origin, api.Session{})
 	if err != nil {
 		return Result{}, err
 	}
@@ -123,7 +119,7 @@ func refused(ctx context.Context, c *api.Client, err error) error {
 // It never replaces a key it cannot open.
 func (p Password) identity(ctx context.Context, c *api.Client, params api.LoginParams, secret string, in api.Login) (engine.Account, error) {
 	// The server does not send the name back; it is asked for the login salt with it later.
-	account := engine.Account{Origin: c.Origin, UserID: in.User.ID, Username: p.Username}
+	account := engine.Account{Origin: c.Origin(), UserID: in.User.ID, Username: p.Username}
 	if !keyprotocol.ValidID("usr", in.User.ID) {
 		return account, errors.New("the server's answer could not be read")
 	}

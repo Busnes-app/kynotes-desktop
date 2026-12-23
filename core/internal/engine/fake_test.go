@@ -94,7 +94,7 @@ func (p *person) account(origin string) Account {
 
 // engine signs a person in on a new device.
 func (f *fake) engine(srv *httptest.Server, p *person, st *store.Store, trust *Trust) (*Engine, *[]Event) {
-	c, err := api.New(srv.URL, api.Session{Cookie: p.id, CSRF: "c"})
+	c, err := api.NewSelfHosted(srv.URL, api.Session{Cookie: p.id, CSRF: "c"})
 	if err != nil {
 		f.t.Fatal(err)
 	}

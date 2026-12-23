@@ -1,7 +1,8 @@
-package signin
+package api
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/Busnes-app/kynotes-desktop/core/internal/brand"
@@ -24,6 +25,9 @@ func TestKrotriAddressesAreRefused(t *testing.T) {
 	} {
 		if _, err := SelfHosted(text); !errors.Is(err, ErrKrotriAddress) {
 			t.Errorf("%q: %v", text, err)
+		}
+		if c, err := NewSelfHosted(text, Session{}); c != nil || !errors.Is(err, ErrKrotriAddress) {
+			t.Errorf("a client for %q: %v", text, err)
 		}
 	}
 }
@@ -53,6 +57,21 @@ func TestLookAlikes(t *testing.T) {
 		if got, err := SelfHosted(text); err == nil || errors.Is(err, ErrKrotriAddress) {
 			t.Errorf("%q: %q %v", text, got, err)
 		}
+	}
+}
+
+// The address a client was made for is the only one it talks to.
+func TestAClientKeepsItsAddress(t *testing.T) {
+	for _, f := range reflect.VisibleFields(reflect.TypeFor[Client]()) {
+		if f.IsExported() {
+			t.Error("other packages can change", f.Name)
+		}
+	}
+	if c, err := NewSelfHosted(" HTTPS://Notes.Example.com/ ", Session{}); err != nil || c.Origin() != "https://notes.example.com" {
+		t.Error(err)
+	}
+	if c, err := NewSelfHosted("http://notes.example.com", Session{}); c != nil || err == nil {
+		t.Error("made a client without HTTPS")
 	}
 }
 

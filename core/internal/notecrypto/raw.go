@@ -7,7 +7,9 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"regexp"
 )
 
 // This file is this repository's own. notecrypto.go stays a verbatim copy of the server's
@@ -38,9 +40,51 @@ func ParsePayload(plaintext []byte) (Payload, error) { return parsePayload(plain
 // MarshalPayload writes a payload's JSON as the web client does.
 func MarshalPayload(p Payload) ([]byte, error) { return marshal(p.wire()) }
 
-// SealAttachmentMetaJSON seals attachment metadata that carries more than AttachmentMeta's fields
-// (Android adds ciphertextDigest).
+var (
+	hexDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+	// ErrNoDigest: the attachment's metadata does not say which encrypted bytes belong to it.
+	ErrNoDigest = errors.New("notecrypto: the attachment's metadata names no digest")
+	// ErrOtherAttachment: these are not the encrypted bytes the metadata names.
+	ErrOtherAttachment = errors.New("notecrypto: not the attachment its metadata names")
+
+	errMeta = errors.New("notecrypto: invalid attachment metadata")
+)
+
+// ValidDigest reports whether s is a SHA-256 as attachment metadata writes it.
+func ValidDigest(s string) bool { return hexDigest.MatchString(s) }
+
+// OpenAttachmentDigest opens the attachment whose metadata, opened with OpenAttachmentMetaJSON,
+// names digest as its ciphertextDigest. Without one nothing
+// opens, as on Android, and neither does the old format, which never had one.
+func OpenAttachmentDigest(key []byte, container, page, digest string, sealed []byte) ([]byte, error) {
+	if !ValidDigest(digest) {
+		return nil, ErrNoDigest
+	}
+	if sum := sha256.Sum256(sealed); hex.EncodeToString(sum[:]) != digest {
+		return nil, ErrOtherAttachment
+	}
+	return OpenAttachment(key, container, page, sealed, false)
+}
+
+// SealAttachmentMetaJSON seals attachment metadata that carries more than AttachmentMeta's fields.
+// It must be one JSON object with a name, a type, a size and the ciphertextDigest without which
+// OpenAttachmentDigest opens nothing. Other fields are sealed as they are.
 func SealAttachmentMetaJSON(key []byte, container, page string, plaintext []byte) ([]byte, error) {
+	var fields map[string]json.RawMessage // exact names, where a struct would also take "NAME"
+	if err := json.Unmarshal(plaintext, &fields); err != nil {
+		return nil, errMeta
+	}
+	var name, mime, digest *string
+	var size *int64
+	for field, into := range map[string]any{"name": &name, "type": &mime, "size": &size, "ciphertextDigest": &digest} {
+		if err := json.Unmarshal(fields[field], into); err != nil {
+			return nil, errMeta
+		}
+	}
+	if name == nil || *name == "" || mime == nil || size == nil || *size < 0 || digest == nil || !ValidDigest(*digest) {
+		return nil, errMeta
+	}
 	return seal(key, container, page, kindAttachmentMeta, plaintext)
 }
 

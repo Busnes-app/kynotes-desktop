@@ -1,7 +1,11 @@
 // Package store keeps this account's notes, unsent edits and key trust on disk, sealed.
 //
-// Each record is its own file: nonce | AES-256-GCM(key, JSON, AAD = record name). The key lives in
-// the Secret Service, never on disk. Without a Secret Service the store is memory only.
+// Each record is its own file: nonce | AES-256-GCM(key, JSON, AAD = record name). The caller keeps
+// the key; this package never writes it. Without a key there is Memory, which writes nothing.
+//
+// A record that was changed, moved to another name or sealed under another key does not open. An
+// older copy of the same record, put back in its place, does: nothing here counts versions, so
+// somebody who can write to this folder can turn a record back without being noticed.
 package store
 
 import (
@@ -21,7 +25,10 @@ import (
 
 const suffix = ".sealed"
 
-var name = regexp.MustCompile(`^[a-z]+(-[A-Za-z0-9_]{1,80})?$`)
+var (
+	name    = regexp.MustCompile(`^[a-z]+(-[A-Za-z0-9_]{1,80})?$`)
+	errName = errors.New("store: invalid record name")
+)
 
 // Store is a set of named records. A nil dir keeps them in memory.
 type Store struct {
@@ -61,10 +68,19 @@ func Open(dir string, key []byte) (*Store, error) {
 
 func (s *Store) Persistent() bool { return s.mem == nil }
 
+// path is the only way from a record's name to a file.
+func (s *Store) path(record string) (string, error) {
+	if !name.MatchString(record) {
+		return "", errName
+	}
+	return filepath.Join(s.dir, record+suffix), nil
+}
+
 // Put replaces a record; it is on disk when Put returns.
 func (s *Store) Put(record string, v any) error {
-	if !name.MatchString(record) {
-		return errors.New("store: invalid record name")
+	path, err := s.path(record)
+	if err != nil {
+		return err
 	}
 	plain, err := json.Marshal(v)
 	if err != nil {
@@ -78,7 +94,7 @@ func (s *Store) Put(record string, v any) error {
 	}
 	nonce := make([]byte, s.aead.NonceSize())
 	rand.Read(nonce)
-	return writeFile(filepath.Join(s.dir, record+suffix), s.aead.Seal(nonce, nonce, plain, []byte(record)))
+	return writeFile(path, s.aead.Seal(nonce, nonce, plain, []byte(record)))
 }
 
 // writeFile replaces path atomically and syncs the file and its directory.
@@ -101,7 +117,12 @@ func writeFile(path string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	d, err := os.Open(filepath.Dir(path))
+	return syncDir(filepath.Dir(path))
+}
+
+// syncDir makes a rename or a removal in dir survive a power cut. A variable for the test.
+var syncDir = func(dir string) error {
+	d, err := os.Open(dir)
 	if err != nil {
 		return err
 	}
@@ -114,6 +135,10 @@ var ErrDamaged = errors.New("notes saved on this device could not be read")
 
 // Get reads a record into v and reports whether it exists.
 func (s *Store) Get(record string, v any) (bool, error) {
+	path, err := s.path(record)
+	if err != nil {
+		return false, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var plain []byte
@@ -123,7 +148,7 @@ func (s *Store) Get(record string, v any) (bool, error) {
 			return false, nil
 		}
 	} else {
-		sealed, err := os.ReadFile(filepath.Join(s.dir, record+suffix))
+		sealed, err := os.ReadFile(path)
 		if errors.Is(err, fs.ErrNotExist) {
 			return false, nil
 		}
@@ -144,18 +169,26 @@ func (s *Store) Get(record string, v any) (bool, error) {
 	return true, nil
 }
 
+// Delete removes a record; it stays removed when Delete returns.
 func (s *Store) Delete(record string) error {
+	path, err := s.path(record)
+	if err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.mem != nil {
 		delete(s.mem, record)
 		return nil
 	}
-	err := os.Remove(filepath.Join(s.dir, record+suffix))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
-	return err
+	// Also when the file was gone already: an earlier removal may not have reached the disk.
+	if err := syncDir(s.dir); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // List returns the names of the records that start with prefix, sorted.
@@ -175,7 +208,7 @@ func (s *Store) List(prefix string) ([]string, error) {
 			return nil, err
 		}
 		for _, f := range files {
-			if n, ok := strings.CutSuffix(f.Name(), suffix); ok && strings.HasPrefix(n, prefix) {
+			if n, ok := strings.CutSuffix(f.Name(), suffix); ok && name.MatchString(n) && strings.HasPrefix(n, prefix) {
 				out = append(out, n)
 			}
 		}

@@ -25,8 +25,8 @@ const maxShareDays = 30
 
 var (
 	errKeyMoved  = errors.New("That key changed again. Look at it once more.")
+	errOtherFile = errors.New("The server sent a different file than the one attached. It was not opened.")
 	attachmentID = regexp.MustCompile(`^att_[0-9a-hjkmnp-tv-z]{26}$`)
-	hexDigest    = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	shareToken   = regexp.MustCompile(`^[A-Za-z0-9_-]{16,128}$`)
 )
 
@@ -38,6 +38,8 @@ type File struct {
 	Name string `json:"name"`
 	Type string `json:"type"`
 	Size int64  `json:"size"`
+	// Problem says why ReadFile will not open it, in a sentence for the user.
+	Problem string `json:"problem,omitempty"`
 
 	digest     string
 	generation int64
@@ -118,11 +120,14 @@ func (e *Engine) Files(ctx context.Context, page string) ([]File, error) {
 		return nil, err
 	}
 	for _, a := range list {
-		f := File{ID: a.ID, Name: "Locked file", Size: a.Bytes, generation: a.KeyGeneration}
+		f := File{ID: a.ID, Name: "Locked file", Size: a.Bytes, Problem: "This device has no key that opens this file.", generation: a.KeyGeneration}
 		sealed, _ := base64.StdEncoding.DecodeString(a.MetadataCiphertext)
 		if key := b.readKey(a.KeyGeneration); key != nil && attachmentID.MatchString(a.ID) {
 			if m, err := openMeta(key, b, i, a.ID, sealed); err == nil {
-				f.Name, f.Type, f.Size, f.digest = fileName(m.Name), m.Type, m.Size, m.Digest
+				f.Name, f.Type, f.Size, f.digest, f.Problem = fileName(m.Name), m.Type, m.Size, m.Digest, ""
+				if m.Digest == "" {
+					f.Problem = "This file does not open here yet. Open it in the web app, or attach it here again."
+				}
 			}
 		}
 		out = append(out, f)
@@ -138,7 +143,7 @@ func openMeta(key []byte, b *book, i *Item, id string, sealed []byte) (m fileMet
 		return m, err
 	}
 	err = json.Unmarshal(plain, &m)
-	if !hexDigest.MatchString(m.Digest) {
+	if !notecrypto.ValidDigest(m.Digest) {
 		m.Digest = ""
 	}
 	return m, err
@@ -169,6 +174,9 @@ func (e *Engine) ReadFile(ctx context.Context, page, id string) (File, []byte, e
 		if f.ID != id {
 			continue
 		}
+		if f.Problem != "" {
+			return File{}, nil, errors.New(f.Problem) // before anything is downloaded
+		}
 		b, i, err := e.lookup(page)
 		if err != nil {
 			return File{}, nil, err
@@ -181,12 +189,10 @@ func (e *Engine) ReadFile(ctx context.Context, page, id string) (File, []byte, e
 		if err != nil {
 			return File{}, nil, err
 		}
-		sum := sha256.Sum256(sealed)
-		// The web app does not write the digest; without one the page binding is what is checked.
-		if f.digest != "" && f.digest != hex.EncodeToString(sum[:]) {
-			return File{}, nil, errors.New("The server sent a different file than the one attached. It was not opened.")
+		plain, err := notecrypto.OpenAttachmentDigest(key, b.ID, i.ID, f.digest, sealed)
+		if errors.Is(err, notecrypto.ErrOtherAttachment) {
+			return File{}, nil, errOtherFile
 		}
-		plain, err := notecrypto.OpenAttachment(key, b.ID, i.ID, sealed, !b.Migrated || notecrypto.PinnedV1(i.payload, id, sealed))
 		if err != nil {
 			return File{}, nil, errors.New("This file could not be opened with the keys this device has.")
 		}
@@ -307,7 +313,7 @@ func (e *Engine) Share(ctx context.Context, page string, days int) (url string, 
 	if !shareToken.MatchString(link.Token) {
 		return "", errors.New("the server's answer could not be read")
 	}
-	return e.api.Origin + "/share/" + link.Token + "#" + key, nil
+	return e.api.Origin() + "/share/" + link.Token + "#" + key, nil
 }
 
 func (e *Engine) Shares(ctx context.Context) ([]api.ShareLink, error) {
