@@ -99,7 +99,7 @@ Flickable {
                 wrapMode: Text.WordWrap
                 horizontalAlignment: Text.AlignHCenter
             }
-            Notice { visible: root.typing && text !== ""; tone: "warning"; text: root.app.info.problem || "" }
+            Notice { objectName: "coreProblem"; visible: text !== ""; tone: "warning"; text: root.app.info.problem || "" }
 
             Column {
                 width: parent.width

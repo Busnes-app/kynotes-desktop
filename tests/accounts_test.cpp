@@ -263,6 +263,28 @@ private Q_SLOTS:
             }
         }
     }
+    // What a sign-out could not delete is said on the first page, before any form is opened, and
+    // not to the next account.
+    void aSignOutThatLeftSomethingSaysSo()
+    {
+        const auto said = [&] {
+            return search(m_window->contentItem(), [&](QQuickItem *i) { return i->property("text").toString() == "Signed out, but something is left."_L1 && i->height() > 0; }) != nullptr;
+        };
+        escape();
+        escape();
+        m_window->resize(1280, 800);
+        QTest::qWait(400);
+        tell("stuck", {});
+        QVERIFY(tap("signOutButton"));
+        QVERIFY(tap("confirmAction"));
+        QTRY_VERIFY(!m_window->property("inside").toBool());
+        QTRY_VERIFY(said());
+        QVERIFY(tap("useSelfHosted"));
+        QVERIFY(said());
+        signIn(u"delta"_s);
+        QVERIFY(!said());
+        QVERIFY(!has("Toast", u"Signed out"_s));
+    }
     void cleanupTestCase()
     {
         m_engine.reset();
