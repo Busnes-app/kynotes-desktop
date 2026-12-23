@@ -65,18 +65,22 @@ Sheet {
                 id: row
                 required property var modelData
                 text: modelData.name
-                note: sheet.size(modelData.size)
+                readonly property string why: modelData.problem || "" // it cannot be opened here
+                readonly property bool usable: why === "" || sheet.editor.canWrite
+                note: why !== "" ? why : sheet.size(modelData.size)
+                wholeNote: why !== ""
                 glyph: modelData.type.startsWith("image/") ? "image" : "page"
-                onClicked: { fileMenu.file = modelData; fileMenu.openAt(row) }
-                Glyph { name: "more"; anchors.verticalCenter: parent.verticalCenter }
+                onClicked: if (usable) { fileMenu.file = modelData; fileMenu.openAt(row) }
+                Glyph { visible: row.usable; name: "more"; anchors.verticalCenter: parent.verticalCenter }
             }
         }
     }
     AppMenu {
         id: fileMenu
         property var file: ({ type: "", name: "" })
-        AppMenuItem { text: i18n("Save to this device"); glyph: "download"; onTriggered: { saver.what = fileMenu.file.id; saver.selectedFile = saver.currentFolder + "/" + encodeURIComponent(fileMenu.file.name); saver.open() } }
-        AppMenuItem { text: i18n("Show in the page"); glyph: "image"; visible: sheet.editor.canWrite && fileMenu.file.type.startsWith("image/")
+        readonly property bool opens: !file.problem
+        AppMenuItem { text: i18n("Save to this device"); glyph: "download"; visible: fileMenu.opens; onTriggered: { saver.what = fileMenu.file.id; saver.selectedFile = saver.currentFolder + "/" + encodeURIComponent(fileMenu.file.name); saver.open() } }
+        AppMenuItem { text: i18n("Show in the page"); glyph: "image"; visible: fileMenu.opens && sheet.editor.canWrite && fileMenu.file.type.startsWith("image/")
             onTriggered: { const at = sheet.editor.current; sheet.close(); sheet.editor.apply({ op: "image", path: at ? at.b_path : "", href: "attachment://" + fileMenu.file.id, text: fileMenu.file.name }) } }
         AppMenuItem { text: i18n("Remove attachment"); glyph: "trash"; danger: true; visible: sheet.editor.canWrite
             onTriggered: { const f = fileMenu.file; sheet.editor.app.confirm.ask({ title: i18n("Remove “%1”?", f.name), message: i18n("The file is removed from this page for everyone."), action: i18n("Remove"),

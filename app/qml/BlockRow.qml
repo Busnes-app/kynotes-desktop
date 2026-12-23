@@ -214,6 +214,7 @@ Item {
         Rectangle { visible: root.b_type === "divider"; width: parent.width; height: 1; color: Theme.fieldBorder }
         Image {
             id: picture
+            property string why // it does not show, in the core's words
             readonly property string file: root.b_type === "image" ? root.b_url.replace("attachment://", "") : ""
             visible: status === Image.Ready
             width: Math.min(parent.width, implicitWidth)
@@ -229,8 +230,13 @@ Item {
                 if (file === "" || root.editor === null)
                     return
                 const wanted = file
+                why = ""
                 Core.call("fileData", { id: root.editor.pageId, file: wanted }, (r, error) => {
-                    if (!error && picture && picture.file === wanted && Core.putPicture(wanted, r.data))
+                    if (!picture || picture.file !== wanted)
+                        return
+                    if (error)
+                        why = error.message
+                    else if (Core.putPicture(wanted, r.data))
                         source = "image://picture/" + wanted
                 })
             }
@@ -255,7 +261,7 @@ Item {
                     wrapMode: Text.Wrap
                 }
                 Txt { visible: text !== ""; width: parent.width; text: root.b_text; wrapMode: Text.Wrap; size: 14; color: Theme.ink }
-                Txt { width: parent.width; text: root.b_type === "image" ? i18n("The picture shows once it can be downloaded.") : i18n("Kept as it is. Edit it in the web app."); size: 12; color: Theme.inkMuted; wrapMode: Text.WordWrap }
+                Txt { width: parent.width; text: root.b_type === "image" ? picture.why !== "" ? picture.why : i18n("The picture shows once it can be downloaded.") : i18n("Kept as it is. Edit it in the web app."); size: 12; color: Theme.inkMuted; wrapMode: Text.WordWrap }
             }
         }
         TapHandler { onTapped: if (root.editor) root.editor.current = root }

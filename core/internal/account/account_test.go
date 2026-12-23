@@ -2,9 +2,12 @@ package account
 
 import (
 	"bytes"
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Busnes-app/kynotes-desktop/core/internal/api"
@@ -37,7 +40,7 @@ func files(t *testing.T, dir string) (n int, all []byte) {
 	filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
 			b, _ := os.ReadFile(p)
-			n, all = n+1, append(all, b...)
+			n, all = n+1, append(append(all, p...), b...)
 		}
 		return nil
 	})
@@ -47,9 +50,10 @@ func files(t *testing.T, dir string) (n int, all []byte) {
 func TestSignInRestartSignOut(t *testing.T) {
 	v, dir := &vault{items: map[string]string{}}, t.TempDir()
 	k := &Keeper{Vault: v, Dir: dir}
-	if err := k.Keep(me, api.Session{Cookie: "COOKIE"}); err != nil || !k.Persistent() {
+	if err := k.Keep(me, api.Session{Cookie: "COOKIE", CSRF: "CSRFTOKEN"}); err != nil || !k.Persistent() {
 		t.Fatal(err)
 	}
+	notesKey := k.saved.Key
 	st, trust, save, err := k.Open()
 	if err != nil {
 		t.Fatal(err)
@@ -59,9 +63,32 @@ func TestSignInRestartSignOut(t *testing.T) {
 	if err := save(trust); err != nil {
 		t.Fatal(err)
 	}
-	if _, all := files(t, dir); bytes.Contains(all, []byte("NOTE")) || bytes.Contains(all, []byte("PINNED")) || bytes.Contains(all, []byte("COOKIE")) || bytes.Contains(all, []byte("PRIVATE")) {
-		t.Fatal("plaintext on disk")
+	// Keys and session are in the Secret Service and nowhere on disk, however they are written.
+	noSecrets := func() {
+		t.Helper()
+		var trustKey []byte
+		for item, text := range v.items {
+			if strings.HasPrefix(item, "trust-") {
+				trustKey, _ = base64.StdEncoding.DecodeString(text)
+			}
+		}
+		if len(notesKey) != 32 || len(trustKey) != 32 {
+			t.Fatal("no keys to look for")
+		}
+		n, all := files(t, dir)
+		if n == 0 {
+			t.Fatal("nothing on disk to look at")
+		}
+		for name, secret := range map[string][]byte{"note": []byte("NOTE TEXT"), "pin": []byte("PINNED"), "session": []byte("COOKIE"), "renewed session": []byte("NEXT"),
+			"CSRF token": []byte("CSRFTOKEN"), "encryption key": me.Private, "key of the notes": notesKey, "key of the trust": trustKey} {
+			for _, form := range []string{string(secret), base64.RawStdEncoding.EncodeToString(secret), base64.RawURLEncoding.EncodeToString(secret), hex.EncodeToString(secret)} {
+				if bytes.Contains(all, []byte(form)) {
+					t.Error("on disk:", name)
+				}
+			}
+		}
 	}
+	noSecrets()
 
 	k = &Keeper{Vault: v, Dir: dir}
 	acc, session, err := k.Load()
@@ -69,6 +96,7 @@ func TestSignInRestartSignOut(t *testing.T) {
 		t.Fatal(acc, err)
 	}
 	k.Renew(api.Session{Cookie: "NEXT"})
+	noSecrets()
 	// Signing in again after the session ended keeps what is on this device.
 	if err := k.Keep(me, api.Session{Cookie: "AGAIN"}); err != nil {
 		t.Fatal(err)
@@ -91,6 +119,7 @@ func TestSignInRestartSignOut(t *testing.T) {
 	if n, _ := files(t, dir); n != 1 {
 		t.Fatal(n, "files left, want only the key trust")
 	}
+	noSecrets()
 	if err := k.Keep(me, api.Session{}); err != nil {
 		t.Fatal(err)
 	}

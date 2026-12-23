@@ -4,6 +4,10 @@
 // notes; sign-out deletes it, which makes the notes on disk unreadable. The trust item outlives
 // sign-out, so that signing in again still notices a colleague's changed key. Without a Secret
 // Service both live in memory only and nothing is written to disk.
+//
+// Somebody who can write to the data folder can put an older copy of a record back without being
+// noticed (package store): a note or an unsent edit as it was, or older key trust, which would
+// forget a changed key or a raised generation. They can read or invent neither.
 package account
 
 import (

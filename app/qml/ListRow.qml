@@ -9,6 +9,7 @@ T.AbstractButton {
     property color glyphColour: Theme.ink
     property var dot: null
     property string note
+    property bool wholeNote: false // on as many lines as it takes
     property int indent: 0
     property bool current: false
     property bool strong: false
@@ -63,7 +64,8 @@ T.AbstractButton {
                 text: control.note
                 size: 13
                 color: Theme.inkMuted
-                elide: Text.ElideRight
+                elide: control.wholeNote ? Text.ElideNone : Text.ElideRight
+                wrapMode: control.wholeNote ? Text.WordWrap : Text.NoWrap
             }
         }
         Row {

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
@@ -56,6 +57,36 @@ func (t *Trust) init() *Trust {
 	return t
 }
 
+func (t *Trust) clone() *Trust {
+	c := &Trust{Pins: maps.Clone(t.Pins), Verified: maps.Clone(t.Verified), Changed: maps.Clone(t.Changed), Names: maps.Clone(t.Names), Containers: map[string]*keyState{}}
+	for id, k := range t.Containers {
+		s := *k
+		s.Digests = maps.Clone(k.Digests)
+		c.Containers[id] = &s
+	}
+	return c.init()
+}
+
+// state is a copy of what is remembered of a notebook's keys.
+func (t *Trust) state(container string) keyState {
+	if k := t.Containers[container]; k != nil {
+		return *k
+	}
+	return keyState{}
+}
+
+// amendTrust is the only way trust changes: all of change is stored, or none of it is in force.
+// Checks come before the call. The caller holds e.mu.
+func (e *Engine) amendTrust(change func(t *Trust)) error {
+	next := e.trust.clone()
+	change(next)
+	if err := e.saveTrust(next); err != nil {
+		return err
+	}
+	e.trust = next
+	return nil
+}
+
 // ErrRollback: the server reports an older sharing state than this device has seen.
 var ErrRollback = errors.New("The server shows an older state of this notebook's keys than this device has already seen. Nothing was opened or saved.")
 
@@ -66,9 +97,10 @@ func (e *KeyChangedError) Error() string {
 	return "The encryption key of " + clean(cmp.Or(e.Username, e.UserID)) + " changed. Compare it with them in Settings, Colleague keys, before this notebook syncs again."
 }
 
-// raise refuses a server that reports a lower generation than this device has seen.
+// raise refuses a server that reports a lower generation than this device has seen, in an earlier
+// report or in a key it accepted.
 func (k *keyState) raise(c api.Container) error {
-	if c.SharedGeneration < k.Shared || c.KeyGeneration < k.Generation {
+	if c.SharedGeneration < k.Shared || c.KeyGeneration < k.Generation || c.KeyGeneration < k.Mark {
 		return ErrRollback
 	}
 	k.Shared, k.Generation = c.SharedGeneration, c.KeyGeneration
@@ -93,6 +125,8 @@ type openedRing struct {
 // current owner or admin whose identity key matches its pin (first contact pins it), or, below
 // this bridge's own mark, any identity pinned before this call. The first key per generation
 // wins, across runs through the stored digest. A changed steward key is an error, never trusted.
+// It records nothing: what may be stored is in the result, and an error has none. These are the
+// checks teamkeys/authority.go asks of whoever opens an envelope.
 func openKeyring(containerID string, rows []api.Envelope, me self, members []member, pins map[string]string, known keyState) (openedRing, error) {
 	out := openedRing{ring: map[int64][]byte{}, known: known}
 	out.known.Digests = map[string]string{}

@@ -233,7 +233,7 @@ func (a *app) resume() {
 		a.problem = "Your system's password store did not answer, so a saved sign-in cannot be opened. If you sign in now, you stay signed in only until you close the app."
 		fmt.Fprintln(os.Stderr, "kynotes-core: Secret Service:", err)
 	case acc != nil:
-		c, err := api.New(acc.Origin, session)
+		c, err := api.NewSelfHosted(acc.Origin, session)
 		if err == nil {
 			err = a.open(*acc, c)
 		}
@@ -318,6 +318,7 @@ func (a *app) signIn(ctx context.Context, p params) error {
 	}
 	a.close()
 	if err := a.keeper.Keep(got.Account, got.Client.Session()); err != nil {
+		_ = got.Client.Logout(ctx) // nobody holds this session any more
 		return err
 	}
 	return a.open(got.Account, got.Client)
@@ -368,8 +369,8 @@ func (a *app) change(ctx context.Context, method string, p params) (any, error) 
 	case "state":
 		return a.state(), nil
 	case "checkServer": // asked while the address is typed, before there is a password; sends nothing
-		_, err := signin.SelfHosted(p.Origin)
-		return map[string]bool{"krotri": errors.Is(err, signin.ErrKrotriAddress)}, nil
+		_, err := api.SelfHosted(p.Origin)
+		return map[string]bool{"krotri": errors.Is(err, api.ErrKrotriAddress)}, nil
 	}
 	a.turn.Lock()
 	defer a.turn.Unlock()
