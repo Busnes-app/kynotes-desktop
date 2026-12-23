@@ -24,5 +24,9 @@ add_test(NAME metadata COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/metadata.sh"
   "${CMAKE_BINARY_DIR}/app/com.kysecurity.notes.desktop" "${CMAKE_BINARY_DIR}/app/com.kysecurity.notes.metainfo.xml" "${PROJECT_VERSION}")
 
 # The switch for plain HTTP cannot be turned on in a Krotri build.
-add_test(NAME no-loopback-in-krotri COMMAND "${CMAKE_COMMAND}" -S "${PROJECT_SOURCE_DIR}" -B "${CMAKE_CURRENT_BINARY_DIR}/refused" -DKY_BRAND=krotri -DKYNOTES_LOOPBACK=ON)
+add_test(NAME no-loopback-in-krotri COMMAND "${CMAKE_COMMAND}" -S "${PROJECT_SOURCE_DIR}" -B "${CMAKE_CURRENT_BINARY_DIR}/refused" -DKY_BRAND=krotri -DCMAKE_BUILD_TYPE=Debug -DKYNOTES_LOOPBACK=ON)
 set_tests_properties(no-loopback-in-krotri PROPERTIES PASS_REGULAR_EXPRESSION "KYNOTES_LOOPBACK is not available in a krotri build")
+
+# Nor in anything that can be installed; a test build works, and cannot be installed.
+add_test(NAME loopback-only-in-tests COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${PROJECT_SOURCE_DIR}" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/loopback" -P "${CMAKE_CURRENT_SOURCE_DIR}/loopback.cmake")
+set_tests_properties(loopback-only-in-tests PROPERTIES TIMEOUT 300)

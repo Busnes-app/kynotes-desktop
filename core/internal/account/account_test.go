@@ -14,9 +14,12 @@ import (
 	"github.com/Busnes-app/kynotes-desktop/core/internal/engine"
 )
 
+// vault is a Secret Service that can be gone (down), or refuse one kind of call.
 type vault struct {
-	items map[string]string
-	down  bool
+	items           map[string]string
+	down            bool
+	noSet, noDelete bool
+	silent          bool // says it deleted, as after a refused prompt, and did not
 }
 
 func (v *vault) Get(i string) (string, error) {
@@ -26,13 +29,21 @@ func (v *vault) Get(i string) (string, error) {
 	return v.items[i], nil
 }
 func (v *vault) Set(i, s string) error {
-	if v.down {
+	if v.down || v.noSet {
 		return errors.New("no secret service")
 	}
 	v.items[i] = s
 	return nil
 }
-func (v *vault) Delete(i string) error { delete(v.items, i); return nil }
+func (v *vault) Delete(i string) error {
+	if v.down || v.noDelete {
+		return errors.New("no secret service")
+	}
+	if !v.silent {
+		delete(v.items, i)
+	}
+	return nil
+}
 
 var me = engine.Account{Origin: "https://notes.example.com", UserID: "usr_1", Username: "me", Private: []byte("PRIVATE-KEY")}
 
@@ -155,5 +166,161 @@ func TestWithoutASecretServiceNothingIsWritten(t *testing.T) {
 	st.Put("obj-1", "x")
 	if n, _ := files(t, dir); n != 0 {
 		t.Fatal(n, "files written")
+	}
+}
+
+// kept is a device with a stored sign-in and a note, just started again.
+func kept(t *testing.T) (*vault, *Keeper) {
+	t.Helper()
+	v := &vault{items: map[string]string{}}
+	k := &Keeper{Vault: v, Dir: t.TempDir()}
+	if err := k.Keep(me, api.Session{Cookie: "FIRST"}); err != nil {
+		t.Fatal(err)
+	}
+	st, _, _, err := k.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Put("edit-1", "NOTE TEXT"); err != nil {
+		t.Fatal(err)
+	}
+	return v, restart(k)
+}
+
+func restart(k *Keeper) *Keeper { return &Keeper{Vault: k.Vault, Dir: k.Dir} }
+
+func signedOut(t *testing.T, k *Keeper) {
+	t.Helper()
+	acc, session, err := k.Load()
+	if acc != nil || session != (api.Session{}) || err != nil {
+		t.Fatal("the account came back after its sign-out", acc, err)
+	}
+	if _, _, _, err := k.Open(); err == nil {
+		t.Fatal("its notes open")
+	}
+	if text := k.Vault.(*vault).items[sessionItem]; text != "" {
+		t.Fatal("its item is still stored")
+	}
+	if left, _ := os.ReadDir(filepath.Join(k.Dir, "accounts")); len(left) != 0 {
+		t.Fatal("its notes are still on disk", left)
+	}
+	if _, err := os.Lstat(filepath.Join(k.Dir, endedFile)); err == nil {
+		t.Fatal("the note about the sign-out is still there")
+	}
+}
+
+func TestSignOutAfterAFailedWrite(t *testing.T) {
+	v, k := kept(t)
+	if acc, _, err := k.Load(); acc == nil || err != nil {
+		t.Fatal(err)
+	}
+	v.noSet = true
+	if err := k.Keep(me, api.Session{Cookie: "SECOND"}); err != nil || k.Persistent() {
+		t.Fatal("the write did not fail", err)
+	}
+	if err := k.Forget(); err != nil {
+		t.Fatal(err)
+	}
+	v.noSet = false
+	signedOut(t, k)
+	signedOut(t, restart(k))
+}
+
+// The Secret Service is gone at sign-out, whether it answered at the start or not.
+func TestSignOutThatCannotDelete(t *testing.T) {
+	for name, c := range map[string]struct{ start, end func(*vault) }{
+		"gone from the start":  {func(v *vault) { v.down = true }, func(*vault) {}},
+		"gone later":           {func(*vault) {}, func(v *vault) { v.down = true }},
+		"refuses to delete":    {func(*vault) {}, func(v *vault) { v.noDelete = true }},
+		"only says it deleted": {func(*vault) {}, func(v *vault) { v.silent = true }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			v, k := kept(t)
+			c.start(v)
+			_, _, _ = k.Load()
+			if err := k.Keep(me, api.Session{Cookie: "SECOND"}); err != nil {
+				t.Fatal(err)
+			}
+			c.end(v)
+			if err := k.Forget(); !errors.Is(err, ErrLeftBehind) {
+				t.Fatal("not told:", err)
+			}
+			if v.items[sessionItem] == "" {
+				t.Fatal("this test left nothing behind")
+			}
+			if n, all := files(t, filepath.Join(k.Dir, "accounts")); n != 0 {
+				t.Fatal("notes left on disk", string(all))
+			}
+			if b, err := os.ReadFile(filepath.Join(k.Dir, endedFile)); err != nil || len(b) != 0 {
+				t.Fatal("the note about it is missing, or says more than it has to", err)
+			}
+			// The next start, and the one after: told again, never opened.
+			for range 2 {
+				k = restart(k)
+				if acc, session, err := k.Load(); acc != nil || session != (api.Session{}) || !errors.Is(err, ErrLeftBehind) {
+					t.Fatal("the ended sign-in was used", acc, err)
+				}
+				v.down, v.noDelete, v.silent = false, true, false // it answers reads, and still does not delete
+			}
+			v.noDelete = false
+			signedOut(t, restart(k))
+			signedOut(t, restart(k))
+		})
+	}
+}
+
+// A new sign-in replaces an item that was left behind, and is there at the next start.
+func TestSignInAfterASignOutThatCouldNotDelete(t *testing.T) {
+	v, k := kept(t)
+	v.noDelete = true
+	if err := k.Forget(); !errors.Is(err, ErrLeftBehind) {
+		t.Fatal(err)
+	}
+	v.noSet = true
+	if err := k.Keep(me, api.Session{Cookie: "MEMORY"}); err != nil || k.Persistent() {
+		t.Fatal(err)
+	}
+	if acc, _, err := restart(k).Load(); acc != nil || !errors.Is(err, ErrLeftBehind) {
+		t.Fatal("a sign-in in memory made the old item usable again", err)
+	}
+	v.noSet = false
+	if err := k.Keep(me, api.Session{Cookie: "NEXT"}); err != nil || !k.Persistent() {
+		t.Fatal(err)
+	}
+	if acc, session, err := restart(k).Load(); acc == nil || err != nil || session.Cookie != "NEXT" {
+		t.Fatal("the new sign-in was refused", err)
+	}
+}
+
+func TestSignOutThatCannotBeNoted(t *testing.T) {
+	v, k := kept(t)
+	v.noDelete = true
+	if err := os.Mkdir(filepath.Join(k.Dir, endedFile), 0o700); err != nil { // in the way of the file
+		t.Fatal(err)
+	}
+	if err := k.Forget(); !errors.Is(err, ErrMayReturn) {
+		t.Fatal(err)
+	}
+}
+
+// The item holds the key of the notes. When the Secret Service answers only after the start, signing
+// in again must not replace that key: unsent edits would be lost.
+func TestSignInWhenTheSecretServiceComesBack(t *testing.T) {
+	v, k := kept(t)
+	v.down = true
+	if _, _, err := k.Load(); err == nil {
+		t.Fatal("no error")
+	}
+	v.down = false
+	if err := k.Keep(me, api.Session{Cookie: "SECOND"}); err != nil {
+		t.Fatal(err)
+	}
+	st, _, _, err := k.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if ok, err := st.Get("edit-1", &got); !ok || err != nil || got != "NOTE TEXT" {
+		t.Fatal("the unsent edit is gone", ok, err)
 	}
 }

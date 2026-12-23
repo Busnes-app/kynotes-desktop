@@ -5,6 +5,10 @@
 // sign-out, so that signing in again still notices a colleague's changed key. Without a Secret
 // Service both live in memory only and nothing is written to disk.
 //
+// The Secret Service can come and go while the app runs, so an item may be stored although the last
+// write failed. Sign-out therefore always deletes, and looks whether the item is gone. Until it is,
+// the empty file "signed-out" in the data folder says that the item must not be used again.
+//
 // Somebody who can write to the data folder can put an older copy of a record back without being
 // noticed (package store): a note or an unsent edit as it was, or older key trust, which would
 // forget a changed key or a raised generation. They can read or invent neither.
@@ -16,8 +20,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"github.com/Busnes-app/kynotes-desktop/core/internal/api"
 	"github.com/Busnes-app/kynotes-desktop/core/internal/engine"
@@ -28,7 +34,18 @@ import (
 // Service names the items. It never changes with the brand.
 const Service = "com.kysecurity.notes"
 
-const sessionItem = "session"
+const (
+	sessionItem = "session"
+	endedFile   = "signed-out"
+)
+
+var (
+	// ErrLeftBehind: the account is signed out, but its item may still be in the Secret Service. It
+	// is not used again, and the next Load tries to delete it.
+	ErrLeftBehind = errors.New("The password store did not delete the sign-in it may still hold. This app will not use it, and tries again at its next start.")
+	// ErrMayReturn is ErrLeftBehind when that could not be written down either.
+	ErrMayReturn = errors.New("The password store did not delete the sign-in it may still hold, and that could not be noted on this device. The next start may open it; sign out again then.")
+)
 
 // Vault is the Secret Service.
 type Vault interface {
@@ -77,8 +94,15 @@ func hash(a engine.Account) string {
 
 func (k *Keeper) notes(a engine.Account) string { return filepath.Join(k.Dir, "accounts", hash(a)) }
 
-// Load returns the stored account, or nil. An error means the Secret Service did not answer.
+// Load returns the stored account, or nil. An error means the Secret Service did not answer. After
+// a sign-out that could not delete the item it returns none: it deletes the item now, or fails with
+// ErrLeftBehind.
 func (k *Keeper) Load() (*engine.Account, api.Session, error) {
+	if _, err := os.Lstat(filepath.Join(k.Dir, endedFile)); err == nil {
+		return nil, api.Session{}, k.wipe()
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, api.Session{}, err
+	}
 	text, err := k.Vault.Get(sessionItem)
 	if err != nil || text == "" {
 		return nil, api.Session{}, err
@@ -94,17 +118,28 @@ func (k *Keeper) Load() (*engine.Account, api.Session, error) {
 // Persistent reports whether the account and its notes survive a restart.
 func (k *Keeper) Persistent() bool { return !k.memory }
 
+// Holds reports whether a is the account kept here already. It asks the Secret Service again when
+// that did not answer at the start: its item holds the key of the notes on disk.
+func (k *Keeper) Holds(a engine.Account) bool {
+	if k.saved == nil {
+		_, _, _ = k.Load()
+	}
+	return k.saved != nil && hash(k.saved.Account) == hash(a)
+}
+
 // Keep stores a new sign-in and opens its notes. Signing in again as the same person keeps the
 // notes and unsent edits already here.
 func (k *Keeper) Keep(a engine.Account, s api.Session) error {
 	next := saved{Account: a, Session: s, Key: store.NewKey()}
-	if k.saved != nil && hash(k.saved.Account) == hash(a) {
+	if k.Holds(a) {
 		next.Key = k.saved.Key
 	} else if err := os.RemoveAll(k.notes(a)); err != nil { // left by an interrupted sign-out
 		return err
 	}
 	k.saved = &next
-	k.memory = k.write() != nil
+	// The new item replaces one that a sign-out left behind. While the note about that one cannot be
+	// removed the new one would be refused as well, so then nothing is kept either.
+	k.memory = k.write() != nil || k.unmark() != nil
 	return nil
 }
 
@@ -170,15 +205,60 @@ func (k *Keeper) Open() (*store.Store, *engine.Trust, func(*engine.Trust) error,
 	return notes, &trust, func(t *engine.Trust) error { return ts.Put("trust", t) }, nil
 }
 
-// Forget deletes the session and the notes on this device. Key trust stays.
+// Forget deletes the session and the notes on this device, also when the last write of the session
+// failed: an earlier one may have been stored. Key trust stays.
 func (k *Keeper) Forget() error {
-	var err error
-	if !k.memory {
-		err = k.Vault.Delete(sessionItem)
-	}
-	if k.saved != nil {
-		err = errors.Join(err, os.RemoveAll(k.notes(k.saved.Account)))
+	noted := k.mark() // first, so that a crash from here on does not bring the account back
+	err := k.wipe()
+	if noted != nil && errors.Is(err, ErrLeftBehind) {
+		err = ErrMayReturn
 	}
 	k.saved, k.memory = nil, false
 	return err
+}
+
+// wipe deletes the session item and the notes, and then the note that they had to go. There is one
+// session item, so no other account's notes can be in use.
+func (k *Keeper) wipe() error {
+	var left error
+	if k.Vault.Delete(sessionItem) != nil {
+		left = ErrLeftBehind
+	} else if text, err := k.Vault.Get(sessionItem); err != nil || text != "" { // a refused prompt is no error to the library
+		left = ErrLeftBehind
+	}
+	if err := os.RemoveAll(filepath.Join(k.Dir, "accounts")); err != nil {
+		left = errors.Join(left, err)
+	}
+	if left != nil {
+		return left
+	}
+	return k.unmark()
+}
+
+func (k *Keeper) mark() error {
+	if err := os.MkdirAll(k.Dir, 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(filepath.Join(k.Dir, endedFile), os.O_CREATE|os.O_WRONLY|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return err
+	}
+	return errors.Join(f.Close(), k.sync())
+}
+
+func (k *Keeper) unmark() error {
+	err := os.Remove(filepath.Join(k.Dir, endedFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return errors.Join(err, k.sync())
+}
+
+// sync makes a file that was made or removed in the data folder survive a power cut.
+func (k *Keeper) sync() error {
+	d, err := os.Open(k.Dir)
+	if err != nil {
+		return err
+	}
+	return errors.Join(d.Sync(), d.Close())
 }

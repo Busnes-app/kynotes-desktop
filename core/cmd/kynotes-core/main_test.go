@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -25,13 +26,35 @@ import (
 type vault struct {
 	sync.Mutex
 	items map[string]string
+	fail  func(call, item string) bool // calls the Secret Service refuses; nil is none
 }
 
-func (v *vault) Get(i string) (string, error) { v.Lock(); defer v.Unlock(); return v.items[i], nil }
-func (v *vault) Set(i, s string) error        { v.Lock(); defer v.Unlock(); v.items[i] = s; return nil }
+func (v *vault) refuses(call, i string) error {
+	if v.fail != nil && v.fail(call, i) {
+		return errors.New("no secret service")
+	}
+	return nil
+}
+func (v *vault) Get(i string) (string, error) {
+	v.Lock()
+	defer v.Unlock()
+	return v.items[i], v.refuses("get", i)
+}
+func (v *vault) Set(i, s string) error {
+	v.Lock()
+	defer v.Unlock()
+	if err := v.refuses("set", i); err != nil {
+		return err
+	}
+	v.items[i] = s
+	return nil
+}
 func (v *vault) Delete(i string) error {
 	v.Lock()
 	defer v.Unlock()
+	if err := v.refuses("delete", i); err != nil {
+		return err
+	}
 	delete(v.items, i)
 	return nil
 }
@@ -132,5 +155,63 @@ func TestSignOutEndsWhatIsStillRunning(t *testing.T) {
 	<-served
 	if last := out.lines()[len(out.lines())-1]; !strings.Contains(last, "not signed in") {
 		t.Error(last)
+	}
+}
+
+// signedIn is an app whose account is open, on a server that answers every list with nothing.
+func signedIn(t *testing.T, keep *vault, dir string) (*app, error) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, `[]`) }))
+	t.Cleanup(srv.Close)
+	private, _, err := teamkeys.GeneratePQIdentity(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := api.NewSelfHosted(srv.URL, api.Session{Cookie: "c", CSRF: "c"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &app{out: json.NewEncoder(&output{}), keeper: &account.Keeper{Vault: keep, Dir: dir}}
+	t.Cleanup(a.close)
+	return a, a.start(t.Context(), engine.Account{Origin: srv.URL, UserID: "usr_1", Username: "ada", DeviceID: "dev_1", OrgID: "org_1", Private: private}, c)
+}
+
+// A sign-out whose stored item stays: the user is told then and at the next start, and is not
+// signed in again.
+func TestSignOutThatLeavesTheStoredSignIn(t *testing.T) {
+	keep, dir := &vault{items: map[string]string{}}, t.TempDir()
+	a, err := signedIn(t, keep, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keep.fail = func(call, _ string) bool { return call != "get" }
+	err = a.signOut(t.Context())
+	if s := a.state(); err == nil || !strings.HasPrefix(err.Error(), "You are signed out, but") || s.Problem != err.Error() || s.SignedIn {
+		t.Fatal("not told:", err, s)
+	}
+	next := func() State {
+		a := &app{out: json.NewEncoder(&output{}), keeper: &account.Keeper{Vault: keep, Dir: dir}}
+		a.resume()
+		defer a.close()
+		return a.state()
+	}
+	if s := next(); s.SignedIn || !strings.HasPrefix(s.Problem, "You signed out earlier, but") {
+		t.Fatal("at the next start:", s)
+	}
+	keep.fail = nil
+	if s := next(); s.SignedIn || s.Problem != "" || len(keep.items["session"]) != 0 {
+		t.Fatal("with the store back:", s)
+	}
+}
+
+// A sign-in that could not be opened is not there at the next start either.
+func TestSignInThatDoesNotOpenIsNotKept(t *testing.T) {
+	keep, dir := &vault{items: map[string]string{}}, t.TempDir()
+	keep.fail = func(_, item string) bool { return strings.HasPrefix(item, "trust-") }
+	if _, err := signedIn(t, keep, dir); err == nil {
+		t.Fatal("it opened without its key trust")
+	}
+	if keep.items["session"] != "" {
+		t.Fatal("the sign-in is stored")
 	}
 }
