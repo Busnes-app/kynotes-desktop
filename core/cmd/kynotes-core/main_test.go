@@ -173,7 +173,13 @@ func signedIn(t *testing.T, keep *vault, dir string) (*app, error) {
 	}
 	a := &app{out: json.NewEncoder(&output{}), keeper: &account.Keeper{Vault: keep, Dir: dir}}
 	t.Cleanup(a.close)
-	return a, a.start(t.Context(), engine.Account{Origin: srv.URL, UserID: "usr_1", Username: "ada", DeviceID: "dev_1", OrgID: "org_1", Private: private}, c)
+	return a, a.start(t.Context(), engine.Account{Origin: srv.URL, UserID: "usr_1", Username: "ada", DeviceID: "dev_1", OrgID: "org_1", Private: private}, c, false)
+}
+
+// Nothing tries again by itself in these tests.
+func TestMain(m *testing.M) {
+	retryAfter = time.Hour
+	os.Exit(m.Run())
 }
 
 // A sign-out whose stored item stays: the user is told then and at the next start, and is not

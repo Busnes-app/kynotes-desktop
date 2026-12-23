@@ -12,6 +12,7 @@ import (
 
 	"github.com/Busnes-app/kynotes-desktop/core/internal/api"
 	"github.com/Busnes-app/kynotes-desktop/core/internal/engine"
+	"github.com/Busnes-app/kynotes-desktop/core/internal/teamkeys"
 )
 
 // vault is a Secret Service that can be gone (down), or refuse one kind of call.
@@ -45,7 +46,16 @@ func (v *vault) Delete(i string) error {
 	return nil
 }
 
-var me = engine.Account{Origin: "https://notes.example.com", UserID: "usr_1", Username: "me", Private: []byte("PRIVATE-KEY")}
+// identity is an account at one address and user ID with an encryption key of its own.
+func identity(old []byte) engine.Account {
+	private, _, err := teamkeys.GeneratePQIdentity(old)
+	if err != nil {
+		panic(err)
+	}
+	return engine.Account{Origin: "https://notes.example.com", UserID: "usr_1", Username: "me", DeviceID: "dev_1", Private: private}
+}
+
+var me = identity(nil)
 
 func files(t *testing.T, dir string) (n int, all []byte) {
 	filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
@@ -127,7 +137,7 @@ func TestSignInRestartSignOut(t *testing.T) {
 	if v.items[sessionItem] != "" {
 		t.Fatal("session left behind")
 	}
-	if n, _ := files(t, dir); n != 1 {
+	if n, _ := files(t, dir); n != 2 { // and whose it is
 		t.Fatal(n, "files left, want only the key trust")
 	}
 	noSecrets()
