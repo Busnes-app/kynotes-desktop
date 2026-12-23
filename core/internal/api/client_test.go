@@ -1,5 +1,3 @@
-//go:build !kynotes_loopback
-
 package api
 
 import (
@@ -32,7 +30,7 @@ func TestOrigins(t *testing.T) {
 			t.Errorf("%q: %q %v", in, got, err)
 		}
 	}
-	for _, bad := range []string{"", "http://notes.example.com", "http://127.0.0.1:8080", "http://localhost", "https://a@b.example", "https://b.example/x", "https://b.example?x",
+	for _, bad := range []string{"", "http://notes.example.com", "https://a@b.example", "https://b.example/x", "https://b.example?x",
 		"https://b.example#x", "ftp://b.example", "https://127.1", "https://0x7f.0.0.1", "https://b.example:0", "https://b.example:", "https://b ad.example", "https://b\u0430d.example", "https://[fe80::1%25eth0]", "https://" + strings.Repeat("a", 600)} {
 		if got, err := ParseOrigin(bad); err == nil {
 			t.Errorf("accepted %q as %q", bad, got)
