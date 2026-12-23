@@ -221,6 +221,9 @@ func TestSignOutAfterAFailedWrite(t *testing.T) {
 	if err := k.Forget(); err != nil {
 		t.Fatal(err)
 	}
+	if v.items[sessionItem] != "" { // now, not only at the next start
+		t.Fatal("the stored item was left")
+	}
 	v.noSet = false
 	signedOut(t, k)
 	signedOut(t, restart(k))
