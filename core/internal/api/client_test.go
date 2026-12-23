@@ -11,6 +11,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"errors"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -81,7 +82,7 @@ func TestCertificateFloor(t *testing.T) {
 func client(t *testing.T, h http.HandlerFunc) *Client {
 	srv := httptest.NewTLSServer(h)
 	t.Cleanup(srv.Close)
-	c, err := New(srv.URL, Session{Cookie: "secret", CSRF: "token"})
+	c, err := NewSelfHosted(srv.URL, Session{Cookie: "secret", CSRF: "token"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +95,7 @@ func client(t *testing.T, h http.HandlerFunc) *Client {
 func TestUnknownCertificateIsRefused(t *testing.T) {
 	srv := httptest.NewTLSServer(http.NotFoundHandler())
 	defer srv.Close()
-	c, _ := New(srv.URL, Session{})
+	c, _ := NewSelfHosted(srv.URL, Session{})
 	if _, err := c.Containers(context.Background()); err == nil || Status(err) != 0 {
 		t.Fatal(err)
 	}
@@ -137,5 +138,72 @@ func TestSessionIsSentAndRenewed(t *testing.T) {
 	}
 	if s := c.Session(); s.Cookie != "renewed" || s.CSRF != "token" {
 		t.Fatal(s)
+	}
+}
+
+func TestDeletedCookiesAreForgotten(t *testing.T) {
+	for name, gone := range map[string]http.Cookie{
+		"max-age":  {Value: "x", MaxAge: -1},
+		"expires":  {Value: "x", Expires: time.Unix(1, 0)},
+		"no value": {},
+	} {
+		c := client(t, func(w http.ResponseWriter, r *http.Request) {
+			for _, n := range strings.Split(r.URL.Query().Get("since"), ",") {
+				ck := gone
+				ck.Name = n
+				http.SetCookie(w, &ck)
+			}
+			w.Write([]byte("{}"))
+		})
+		if _, err := c.Changes(context.Background(), "cnt", "csrf_token"); err != nil {
+			t.Fatal(err)
+		}
+		if s := c.Session(); s != (Session{Cookie: "secret"}) {
+			t.Error(name, s)
+		}
+		if _, err := c.Changes(context.Background(), "cnt", "kynotes_session,csrf_token"); err != nil {
+			t.Fatal(err)
+		}
+		if s := c.Session(); s != (Session{}) {
+			t.Error(name, s)
+		}
+	}
+	// Max-Age wins over Expires.
+	c := client(t, func(w http.ResponseWriter, _ *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "kynotes_session", Value: "next", MaxAge: 60, Expires: time.Unix(1, 0)})
+		w.Write([]byte("{}"))
+	})
+	if _, err := c.Changes(context.Background(), "cnt", "0"); err != nil || c.Session().Cookie != "next" {
+		t.Error(err, c.Session())
+	}
+}
+
+func TestLogoutForgetsTheSession(t *testing.T) {
+	for name, answer := range map[string]http.HandlerFunc{
+		"accepted": func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) },
+		"refused":  func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(500) },
+		"renewed": func(w http.ResponseWriter, _ *http.Request) {
+			http.SetCookie(w, &http.Cookie{Name: "kynotes_session", Value: "again"})
+			w.WriteHeader(204)
+		},
+		"no answer": func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) },
+	} {
+		asked := 0
+		c := client(t, func(w http.ResponseWriter, r *http.Request) {
+			asked++
+			if ck, _ := r.Cookie("kynotes_session"); r.URL.Path != "/api/v1/auth/logout" || ck == nil || ck.Value != "secret" || r.Header.Get("X-CSRF-Token") != "token" {
+				t.Error(name, "sent something else than the sign-out")
+			}
+			answer(w, r)
+		})
+		if err := c.Logout(context.Background()); (err == nil) != (name == "accepted" || name == "renewed") {
+			t.Error(name, err)
+		}
+		if s := c.Session(); s != (Session{}) {
+			t.Error(name, "still holds a session")
+		}
+		if _, err := c.Containers(context.Background()); !errors.Is(err, ErrSignedOut) || asked != 1 {
+			t.Error(name, "a client was used after its sign-out", err, asked)
+		}
 	}
 }

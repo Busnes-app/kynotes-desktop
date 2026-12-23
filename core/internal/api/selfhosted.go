@@ -1,15 +1,24 @@
-package signin
+package api
 
 import (
 	"errors"
 	"strings"
 
-	"github.com/Busnes-app/kynotes-desktop/core/internal/api"
 	"github.com/Busnes-app/kynotes-desktop/core/internal/brand"
 )
 
 // ErrKrotriAddress keeps a Krotri password out of the self-hosted form.
 var ErrKrotriAddress = errors.New("That address belongs to Krotri. Go back and use your Krotri Account. Never type its password here.")
+
+// NewSelfHosted is the only way to a Client: it applies SelfHosted's rule to whatever it is given,
+// typed a moment ago or kept since the last start.
+func NewSelfHosted(server string, s Session) (*Client, error) {
+	origin, err := SelfHosted(server)
+	if err != nil {
+		return nil, err
+	}
+	return newClient(origin, s), nil
+}
 
 // SelfHosted returns the one spelling of a self-hosted server's address. A Krotri build refuses
 // krotri.app and every name under it. It asks nothing of any server.
@@ -17,7 +26,7 @@ func SelfHosted(text string) (string, error) {
 	if brand.HostedOrigin() != "" && isKrotri(text) {
 		return "", ErrKrotriAddress
 	}
-	origin, err := api.ParseOrigin(text)
+	origin, err := ParseOrigin(text)
 	if err == nil && brand.HostedOrigin() != "" && isKrotri(origin) {
 		return "", ErrKrotriAddress
 	}
@@ -25,7 +34,7 @@ func SelfHosted(text string) (string, error) {
 }
 
 // isKrotri reports whether text names krotri.app or a name under it, however it is written. It
-// reads more spellings than api.ParseOrigin accepts, so that these get the message about Krotri
+// reads more spellings than ParseOrigin accepts, so that these get the message about Krotri
 // Account as well.
 func isKrotri(text string) bool {
 	host := strings.ToLower(strings.Map(foldIDN, strings.TrimSpace(text)))

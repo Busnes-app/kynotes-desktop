@@ -67,29 +67,32 @@ type Session struct {
 	CSRF   string `json:"csrf"`
 }
 
-// Client talks to one origin, signed in or not.
+// ErrSignedOut: this client was used after Logout.
+var ErrSignedOut = errors.New("This sign-in has ended.")
+
+// Client talks to one origin, signed in or not, until Logout. NewSelfHosted makes one.
 type Client struct {
-	Origin string
+	origin string
 	hc     *http.Client
 
 	mu      sync.Mutex
 	session Session
+	ended   bool
 }
 
-func New(origin string, s Session) (*Client, error) {
-	origin, err := ParseOrigin(origin)
-	if err != nil {
-		return nil, err
-	}
+func newClient(origin string, s Session) *Client {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.TLSClientConfig = tlsConfig()
 	t.ForceAttemptHTTP2 = true
-	return &Client{Origin: origin, session: s, hc: &http.Client{
+	return &Client{origin: origin, session: s, hc: &http.Client{
 		Transport:     t,
 		Timeout:       2 * time.Minute,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}, nil
+	}}
 }
+
+// Origin is the server's address in its one spelling.
+func (c *Client) Origin() string { return c.origin }
 
 func (c *Client) Session() Session {
 	c.mu.Lock()
@@ -106,7 +109,13 @@ type request struct {
 }
 
 func (c *Client) do(ctx context.Context, r request) ([]byte, http.Header, error) {
-	req, err := http.NewRequestWithContext(ctx, r.method, c.Origin+r.path, bytes.NewReader(r.body))
+	c.mu.Lock()
+	s, ended := c.session, c.ended
+	c.mu.Unlock()
+	if ended {
+		return nil, nil, ErrSignedOut
+	}
+	req, err := http.NewRequestWithContext(ctx, r.method, c.origin+r.path, bytes.NewReader(r.body))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -116,7 +125,6 @@ func (c *Client) do(ctx context.Context, r request) ([]byte, http.Header, error)
 	} else {
 		req.Header.Set("Accept", "application/octet-stream")
 	}
-	s := c.Session()
 	if s.Cookie != "" {
 		req.AddCookie(&http.Cookie{Name: "kynotes_session", Value: s.Cookie})
 	}
@@ -153,21 +161,24 @@ func (c *Client) do(ctx context.Context, r request) ([]byte, http.Header, error)
 	return body, res.Header, nil
 }
 
-// keep stores a session cookie the server set or renewed. A renewal that answers an older session
-// than the one now held is dropped.
+// keep follows the session cookies in an answer: set, renewed or deleted. An answer to an older
+// session than the one now held is dropped, and so is one that arrives after Logout.
 func (c *Client) keep(cookies []*http.Cookie, sent Session) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.session != sent {
+	if c.ended || c.session != sent {
 		return
 	}
 	for _, ck := range cookies {
-		switch {
-		case ck.Value == "" || ck.MaxAge < 0:
-		case ck.Name == "kynotes_session":
-			c.session.Cookie = ck.Value
-		case ck.Name == "csrf_token":
-			c.session.CSRF = ck.Value
+		value := ck.Value
+		if ck.MaxAge < 0 || ck.MaxAge == 0 && !ck.Expires.IsZero() && !ck.Expires.After(time.Now()) {
+			value = "" // the server deletes it
+		}
+		switch ck.Name {
+		case "kynotes_session":
+			c.session.Cookie = value
+		case "csrf_token":
+			c.session.CSRF = value
 		}
 	}
 }
@@ -256,8 +267,15 @@ func (c *Client) Login(ctx context.Context, username, authSecret string) (v Logi
 	return v, err
 }
 
+// Logout ends the session on the server, and in this client whatever the server answers or when it
+// cannot be reached. The client is of no use afterwards: every later request is ErrSignedOut.
 func (c *Client) Logout(ctx context.Context) error {
-	return c.json(ctx, "POST", "/api/v1/auth/logout", nil, nil)
+	err := c.json(ctx, "POST", "/api/v1/auth/logout", nil, nil)
+	c.mu.Lock()
+	c.session, c.ended = Session{}, true
+	c.mu.Unlock()
+	c.hc.CloseIdleConnections()
+	return err
 }
 
 // StepUp proves the password again. The answer carries the account's identity when it has one.
